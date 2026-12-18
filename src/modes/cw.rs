@@ -197,6 +197,90 @@ fn raised_cosine_edges(gate: &[bool], rise: f64) -> Vec<f64> {
     out
 }
 
+/// A measured stretch of tone or silence in received audio.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Run {
+    /// Tone present.
+    pub on: bool,
+    /// Length in seconds.
+    pub seconds: f64,
+}
+
+/// Frame length of the detector in seconds. 1 ms resolves a 60 wpm dit
+/// (20 ms) into twenty frames.
+const FRAME_S: f64 = 0.001;
+
+/// Finds where a tone at `tone_hz` is keyed on and off.
+///
+/// The audio is mixed down so the tone sits at 0 Hz, low-pass filtered to
+/// `bandwidth_hz`, and its magnitude compared against a threshold halfway
+/// between the tracked noise floor and the tracked tone level, with
+/// hysteresis so noise riding on an edge does not split one element into
+/// several. A narrower bandwidth rejects more noise but blurs fast keying;
+/// about 3 / dit length is the usual compromise.
+pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_hz: f64) -> Vec<Run> {
+    use crate::dsp::fir::{Fir, lowpass};
+    use crate::dsp::oscillator::Oscillator;
+
+    let taps = ((4.0 * sample_rate / bandwidth_hz).round() as usize) | 1;
+    let mut lo = Oscillator::new(sample_rate, tone_hz);
+    let mut fi = Fir::new(lowpass(sample_rate, bandwidth_hz, taps));
+    let mut fq = Fir::new(lowpass(sample_rate, bandwidth_hz, taps));
+    let frame = ((FRAME_S * sample_rate).round() as usize).max(1);
+    let delay = fi.group_delay();
+
+    let mut mags = Vec::with_capacity(samples.len() / frame + 1);
+    let mut acc = 0.0;
+    let mut count = 0;
+    for (n, &x) in samples.iter().chain(std::iter::repeat_n(&0.0, delay)).enumerate() {
+        let (c, s) = lo.next_iq();
+        let i = fi.process(x as f64 * c);
+        let q = fq.process(-(x as f64) * s);
+        if n < delay {
+            continue;
+        }
+        acc += (i * i + q * q).sqrt();
+        count += 1;
+        if count == frame {
+            mags.push(acc / count as f64);
+            acc = 0.0;
+            count = 0;
+        }
+    }
+    threshold_runs(&mags, FRAME_S)
+}
+
+/// Splits a magnitude track into on/off runs. Signal and noise levels are
+/// tracked separately: each frame nudges whichever estimate it is closer to.
+fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    let Some(&peak) = mags.iter().max_by(|a, b| a.total_cmp(b)) else {
+        return runs;
+    };
+    let mut high = peak;
+    let mut low = mags.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut on = false;
+    for &m in mags {
+        let mid = 0.5 * (high + low);
+        let hysteresis = 0.1 * (high - low);
+        if on && m < mid - hysteresis {
+            on = false;
+        } else if !on && m > mid + hysteresis {
+            on = true;
+        }
+        if on {
+            high += 0.01 * (m - high);
+        } else {
+            low += 0.01 * (m - low);
+        }
+        match runs.last_mut() {
+            Some(r) if r.on == on => r.seconds += frame_s,
+            _ => runs.push(Run { on, seconds: frame_s }),
+        }
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +368,24 @@ mod tests {
             },
         );
         assert!(audio.iter().all(|s| s.abs() <= 1.0));
+    }
+
+    #[test]
+    fn clean_keying_is_recovered_to_the_millisecond() {
+        let fs = 8000.0;
+        let k = Keying::default();
+        let audio = synthesize("CQ", fs, &k);
+        let runs = detect_keying(&audio, fs, k.tone_hz, 3.0 / k.dit_s());
+        let want: Vec<(bool, f64)> = key("CQ").iter().map(|s| (s.on, s.units as f64 * k.dit_s())).collect();
+        // Strip the silence before the first element (the filter's rise) and
+        // after the last one (its fall); those are not part of the keying.
+        let first = runs.iter().position(|r| r.on).unwrap();
+        let last = runs.iter().rposition(|r| r.on).unwrap();
+        let got: Vec<(bool, f64)> = runs[first..=last].iter().map(|r| (r.on, r.seconds)).collect();
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for ((on, t), (won, wt)) in got.iter().zip(&want) {
+            assert_eq!(on, won);
+            assert!((t - wt).abs() <= 0.002, "{t} vs {wt}");
+        }
     }
 }
