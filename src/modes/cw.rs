@@ -288,9 +288,11 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
 
 /// Turns measured runs back into text.
 ///
-/// The dit length is not known in advance. A first estimate comes from
-/// splitting the marks into a short and a long group; after that every
-/// element nudges it, so a sender who speeds up or slows down is followed.
+/// The dit length is not known in advance. It comes from splitting the most
+/// recent marks into a short and a long group, so a sender who speeds up or
+/// slows down is followed within a word or two. While the recent marks are
+/// all one length (a run of E, I, S, H or T, M, O), each element nudges the
+/// estimate instead.
 /// Marks shorter than a third of a dit are treated as noise and merged into
 /// the gap around them.
 ///
@@ -303,6 +305,7 @@ pub fn decode_runs(runs: &[Run]) -> String {
         return String::new();
     };
     let runs = merge_glitches(runs, dit / 3.0);
+    let mut recent: std::collections::VecDeque<f64> = std::collections::VecDeque::with_capacity(RECENT_MARKS);
     let mut text = String::new();
     let mut symbol = String::new();
     let flush = |symbol: &mut String, text: &mut String| {
@@ -317,7 +320,18 @@ pub fn decode_runs(runs: &[Run]) -> String {
         if r.on {
             let (sym, ideal) = if units < 2.0 { ('.', 1.0) } else { ('-', 3.0) };
             symbol.push(sym);
-            dit += 0.2 * (r.seconds / ideal - dit);
+            if recent.len() == RECENT_MARKS {
+                recent.pop_front();
+            }
+            recent.push_back(r.seconds);
+            let (lo, hi) = recent
+                .iter()
+                .fold((f64::INFINITY, 0.0f64), |(lo, hi), &m| (lo.min(m), hi.max(m)));
+            if hi >= 2.0 * lo {
+                dit = initial_dit(recent.make_contiguous()).unwrap_or(dit);
+            } else {
+                dit += 0.2 * (r.seconds / ideal - dit);
+            }
         } else if units >= 5.0 {
             flush(&mut symbol, &mut text);
             text.push(' ');
@@ -328,6 +342,10 @@ pub fn decode_runs(runs: &[Run]) -> String {
     flush(&mut symbol, &mut text);
     text.trim_end().to_string()
 }
+
+/// How many of the latest marks the dit estimate is taken from: about three
+/// characters' worth.
+const RECENT_MARKS: usize = 10;
 
 /// Dit length from mark durations: two-means clustering of the marks, then
 /// the average of the short cluster's mean and a third of the long
@@ -581,5 +599,30 @@ mod tests {
         }
         let cer = total / 8.0;
         assert!(cer < 0.03, "CER at -5 dB: {cer:.3}");
+    }
+
+    #[test]
+    fn recovers_within_a_word_when_the_sender_doubles_speed() {
+        // 15 wpm for the call, then 30 wpm for the rest, as when a sender
+        // relaxes after the exchange starts.
+        let fs = 8000.0;
+        let slow = Keying {
+            wpm: 15.0,
+            ..Keying::default()
+        };
+        let fast = Keying {
+            wpm: 30.0,
+            ..Keying::default()
+        };
+        let mut audio = synthesize("VE3XYZ DE K1ABC", fs, &slow);
+        audio.extend(std::iter::repeat_n(0.0, (7.0 * fast.dit_s() * fs) as usize));
+        audio.extend(synthesize("GM OM TNX FER CALL", fs, &fast));
+        let got = decode(&audio, fs, 700.0);
+        // At double speed every fast dah first looks like a slow dit, so the
+        // first word after the change ("GM OM", ten marks) is lost while the
+        // window fills. Reading it back once the new speed is known is a
+        // later improvement.
+        assert!(got.starts_with("VE3XYZ DE K1ABC"), "{got}");
+        assert!(got.ends_with(" TNX FER CALL"), "{got}");
     }
 }
