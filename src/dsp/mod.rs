@@ -1,5 +1,6 @@
 //! Signal-processing parts shared by every mode.
 
+pub mod agc;
 pub mod biquad;
 pub mod fir;
 pub mod goertzel;
