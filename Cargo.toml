@@ -1,0 +1,18 @@
+[package]
+name = "copy-that"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Decodes the old data-over-sound radio modes (Morse, RTTY, PSK31, packet, fax, SSTV) from audio."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/not0aag/copy-that"
+readme = "README.md"
+keywords = ["radio", "dsp", "morse", "sstv", "ham"]
+categories = ["science", "command-line-utilities", "multimedia::audio"]
+publish = false
+
+[lib]
+name = "copythat"
+path = "src/lib.rs"
+
+[dependencies]
