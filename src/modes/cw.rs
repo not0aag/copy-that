@@ -281,6 +281,91 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
     runs
 }
 
+/// Turns measured runs back into text.
+///
+/// The dit length is not known in advance. A first estimate comes from
+/// splitting the marks into a short and a long group; after that every
+/// element nudges it, so a sender who speeds up or slows down is followed.
+/// Marks shorter than a third of a dit are treated as noise and merged into
+/// the gap around them.
+///
+/// A message made only of dahs (or only of dits) is ambiguous on its own:
+/// "TTT" and "EEE" key the same rhythm at different speeds. Such input is
+/// read as dits.
+pub fn decode_runs(runs: &[Run]) -> String {
+    let marks: Vec<f64> = runs.iter().filter(|r| r.on).map(|r| r.seconds).collect();
+    let Some(mut dit) = initial_dit(&marks) else {
+        return String::new();
+    };
+    let runs = merge_glitches(runs, dit / 3.0);
+    let mut text = String::new();
+    let mut symbol = String::new();
+    let flush = |symbol: &mut String, text: &mut String| {
+        if !symbol.is_empty() {
+            text.push(char_for(symbol).unwrap_or('*'));
+            symbol.clear();
+        }
+    };
+    let first = runs.iter().position(|r| r.on).unwrap_or(runs.len());
+    for r in &runs[first..] {
+        let units = r.seconds / dit;
+        if r.on {
+            let (sym, ideal) = if units < 2.0 { ('.', 1.0) } else { ('-', 3.0) };
+            symbol.push(sym);
+            dit += 0.2 * (r.seconds / ideal - dit);
+        } else if units >= 5.0 {
+            flush(&mut symbol, &mut text);
+            text.push(' ');
+        } else if units >= 2.0 {
+            flush(&mut symbol, &mut text);
+        }
+    }
+    flush(&mut symbol, &mut text);
+    text.trim_end().to_string()
+}
+
+/// Dit length from mark durations: two-means clustering of the marks, then
+/// the average of the short cluster's mean and a third of the long
+/// cluster's mean. Senders who stretch their dahs to 3.5 dits or more (many
+/// do) pull the estimate up a little; the running update corrects it within
+/// a few elements.
+fn initial_dit(marks: &[f64]) -> Option<f64> {
+    let lo = marks.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = marks.iter().copied().fold(0.0, f64::max);
+    if marks.is_empty() || lo <= 0.0 {
+        return None;
+    }
+    if hi < 2.0 * lo {
+        return Some(marks.iter().sum::<f64>() / marks.len() as f64);
+    }
+    let (mut a, mut b) = (lo, hi);
+    for _ in 0..10 {
+        let split = 0.5 * (a + b);
+        let (short, long): (Vec<f64>, Vec<f64>) = marks.iter().partition(|&&m| m < split);
+        a = short.iter().sum::<f64>() / short.len().max(1) as f64;
+        b = long.iter().sum::<f64>() / long.len().max(1) as f64;
+    }
+    Some(0.5 * (a + b / 3.0))
+}
+
+/// Merges runs shorter than `min_s` into their neighbours.
+fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::with_capacity(runs.len());
+    for r in runs {
+        let mut r = *r;
+        if r.seconds < min_s {
+            if let Some(prev) = out.last() {
+                r.on = prev.on;
+            }
+        }
+        match out.last_mut() {
+            Some(prev) if prev.on == r.on => prev.seconds += r.seconds,
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +472,69 @@ mod tests {
             assert_eq!(on, won);
             assert!((t - wt).abs() <= 0.002, "{t} vs {wt}");
         }
+    }
+
+    fn ideal_runs(text: &str, dit: f64) -> Vec<Run> {
+        key(text)
+            .iter()
+            .map(|s| Run {
+                on: s.on,
+                seconds: s.units as f64 * dit,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn decodes_ideal_timing_at_any_speed() {
+        for wpm in [5.0, 13.0, 25.0, 45.0] {
+            let runs = ideal_runs("CQ CQ DE VE3XYZ K", 1.2 / wpm);
+            assert_eq!(decode_runs(&runs), "CQ CQ DE VE3XYZ K", "{wpm} wpm");
+        }
+    }
+
+    #[test]
+    fn noise_spikes_inside_a_gap_are_ignored() {
+        let mut runs = ideal_runs("TEST", 0.06);
+        // A 10 ms crackle in the middle of the gap after the first T.
+        runs[1] = Run {
+            on: false,
+            seconds: 0.085,
+        };
+        runs.insert(
+            2,
+            Run {
+                on: true,
+                seconds: 0.010,
+            },
+        );
+        runs.insert(
+            3,
+            Run {
+                on: false,
+                seconds: 0.085,
+            },
+        );
+        assert_eq!(decode_runs(&runs), "TEST");
+    }
+
+    #[test]
+    fn unknown_patterns_show_as_an_asterisk() {
+        // Eight dits has no meaning (it is the "error" prosign, sent to
+        // retract a word).
+        let runs = ideal_runs("EEEEEEEE", 0.06);
+        let joined: Vec<Run> = runs
+            .into_iter()
+            .map(|r| {
+                if r.on {
+                    r
+                } else {
+                    Run {
+                        on: false,
+                        seconds: 0.06,
+                    }
+                }
+            })
+            .collect();
+        assert_eq!(decode_runs(&joined), "*");
     }
 }
