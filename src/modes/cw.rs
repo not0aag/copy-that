@@ -114,6 +114,89 @@ pub fn key(text: &str) -> Vec<Span> {
     spans
 }
 
+/// How a Morse signal is sent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Keying {
+    /// Words per minute, by the PARIS standard (a dit lasts 1.2/wpm seconds).
+    pub wpm: f64,
+    /// Audio tone frequency in hertz.
+    pub tone_hz: f64,
+    /// Rise and fall time of each element in seconds. A hard on/off key
+    /// splatters sidebands across the band (the "key clicks" operators
+    /// complain about); 5 ms raised-cosine edges are what most transmitters
+    /// use.
+    pub rise_s: f64,
+}
+
+impl Default for Keying {
+    fn default() -> Self {
+        Keying {
+            wpm: 20.0,
+            tone_hz: 700.0,
+            rise_s: 0.005,
+        }
+    }
+}
+
+impl Keying {
+    /// Length of one dit in seconds.
+    pub fn dit_s(&self) -> f64 {
+        1.2 / self.wpm
+    }
+}
+
+/// Synthesises keyed audio for `text`, unit amplitude while key-down. The
+/// buffer ends once the last element has faded out.
+pub fn synthesize(text: &str, sample_rate: f64, keying: &Keying) -> Vec<f32> {
+    let dit = keying.dit_s() * sample_rate;
+    let rise = (keying.rise_s * sample_rate).max(1.0);
+    // Build the key envelope at sample resolution, then shape each edge.
+    let mut gate: Vec<bool> = Vec::new();
+    let mut t = 0.0;
+    for span in key(text) {
+        let end = t + span.units as f64 * dit;
+        let n = end.round() as usize - t.round() as usize;
+        gate.extend(std::iter::repeat_n(span.on, n));
+        t = end;
+    }
+    // Leave room after the last element for its fall. Cutting the buffer at
+    // full amplitude puts a step at the very end, and that one step alone
+    // spreads energy across the whole band.
+    gate.extend(std::iter::repeat_n(false, rise.ceil() as usize));
+    let shape = raised_cosine_edges(&gate, rise);
+    let mut osc = crate::dsp::oscillator::Oscillator::new(sample_rate, keying.tone_hz);
+    shape.iter().map(|&a| a as f32 * osc.next_sample()).collect()
+}
+
+/// Turns an on/off gate into an amplitude envelope with raised-cosine ramps
+/// of `rise` samples, starting at each transition. Each element keeps its
+/// full length; the ramp eats into the following gap, the way a real
+/// transmitter's shaping network behaves.
+fn raised_cosine_edges(gate: &[bool], rise: f64) -> Vec<f64> {
+    let mut out = vec![0.0; gate.len()];
+    let mut level: f64 = 0.0;
+    let mut since = f64::INFINITY;
+    let mut from: f64 = 0.0;
+    let mut prev = false;
+    for (i, &on) in gate.iter().enumerate() {
+        if on != prev {
+            since = 0.0;
+            from = level;
+            prev = on;
+        }
+        let target = if on { 1.0 } else { 0.0 };
+        level = if since < rise {
+            let x = (since + 1.0) / rise;
+            from + (target - from) * 0.5 * (1.0 - (std::f64::consts::PI * x.min(1.0)).cos())
+        } else {
+            target
+        };
+        out[i] = level;
+        since += 1.0;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +231,58 @@ mod tests {
         assert_eq!(code_for('q'), Some("--.-"));
         assert_eq!(char_for("--.-"), Some('Q'));
         assert_eq!(code_for('#'), None);
+    }
+
+    #[test]
+    fn length_matches_the_paris_timing() {
+        let fs = 8000.0;
+        let audio = synthesize("PARIS", fs, &Keying::default());
+        // 43 dits of keying at 60 ms each, then the 5 ms fall of the last one.
+        assert_eq!(audio.len(), (43.0 * 0.06 * fs) as usize + 40);
+    }
+
+    #[test]
+    fn shaped_keying_has_far_less_splatter_than_hard_keying() {
+        use crate::dsp::goertzel::Goertzel;
+        let fs = 8000.0;
+        let soft = synthesize("TEST DE VE3", fs, &Keying::default());
+        let hard = synthesize(
+            "TEST DE VE3",
+            fs,
+            &Keying {
+                rise_s: 0.0,
+                ..Keying::default()
+            },
+        );
+        // Energy from 300 to 600 Hz off the carrier, where a neighbouring QSO
+        // would be. Summed over many frequencies: element lengths are whole
+        // numbers of tone cycles, so a single probe can land on a null.
+        let band = |x: &[f32], from: f64| -> f64 {
+            (0..60)
+                .map(|k| {
+                    let mut g = Goertzel::new(fs, from + 5.3 * k as f64);
+                    x.iter().for_each(|&v| g.push(v as f64));
+                    g.power()
+                })
+                .sum()
+        };
+        let near_db = 10.0 * (band(&hard, 1000.0) / band(&soft, 1000.0)).log10();
+        assert!(near_db > 20.0, "only {near_db:.1} dB less splatter 300 Hz out");
+        // Further out the shaped edges fall off much faster than hard ones.
+        let far_db = 10.0 * (band(&hard, 1400.0) / band(&soft, 1400.0)).log10();
+        assert!(far_db > 30.0, "only {far_db:.1} dB less splatter 700 Hz out");
+    }
+
+    #[test]
+    fn amplitude_never_exceeds_one() {
+        let audio = synthesize(
+            "EISH5",
+            8000.0,
+            &Keying {
+                wpm: 40.0,
+                ..Keying::default()
+            },
+        );
+        assert!(audio.iter().all(|s| s.abs() <= 1.0));
     }
 }
