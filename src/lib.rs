@@ -12,4 +12,5 @@
 pub mod channel;
 pub mod dsp;
 pub mod io;
+pub mod measure;
 pub mod modes;

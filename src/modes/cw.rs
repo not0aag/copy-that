@@ -565,4 +565,21 @@ mod tests {
             assert_eq!(decode(&audio, fs, k.tone_hz), text, "SNR {snr} dB");
         }
     }
+
+    #[test]
+    fn error_rate_stays_low_down_to_minus_five_db() {
+        use crate::channel::add_noise;
+        use crate::measure::character_error_rate;
+        let fs = 8000.0;
+        let text = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
+        let k = Keying::default();
+        let mut total = 0.0;
+        for seed in 0..8 {
+            let mut audio = synthesize(text, fs, &k);
+            add_noise(&mut audio, fs, -5.0, 100 + seed);
+            total += character_error_rate(text, &decode(&audio, fs, k.tone_hz));
+        }
+        let cer = total / 8.0;
+        assert!(cer < 0.03, "CER at -5 dB: {cer:.3}");
+    }
 }
