@@ -56,6 +56,11 @@ jobs:
       - run: cargo test --all-targets --locked
       - run: cargo test --doc --locked
       - run: cargo build --release --locked
+      - name: Encode and decode through the binary
+        shell: bash
+        run: |
+          ./target/release/copythat encode cw "CQ DE VE3XYZ K" cq.wav --wpm 22
+          test "$(./target/release/copythat decode cw cq.wav)" = "CQ DE VE3XYZ K"
 
   msrv:
     name: MSRV (1.85)
