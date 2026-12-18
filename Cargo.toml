@@ -15,4 +15,7 @@ publish = false
 name = "copythat"
 path = "src/lib.rs"
 
-[dependencies]
+# The error-rate tests push minutes of audio through the filters; unoptimised
+# they take 17 s, at opt-level 2 under 2 s.
+[profile.test]
+opt-level = 2
