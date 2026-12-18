@@ -5,7 +5,7 @@
 //! that names them, rather than guessed at.
 
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
 /// Sample rate and channel count of a PCM stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +173,36 @@ pub fn read(mut r: impl Read) -> Result<Wav, WavError> {
     }
 }
 
+/// Writes mono samples as 16-bit PCM.
+///
+/// Samples outside [-1, 1] are clipped, the same thing a sound card does.
+/// Rounding is to nearest, so a write followed by a read changes a sample by at
+/// most half a step (1/65536).
+pub fn write_mono(mut w: impl Write, sample_rate: u32, samples: &[f32]) -> io::Result<()> {
+    let data_len = u32::try_from(samples.len() * 2)
+        .ok()
+        .filter(|n| *n <= u32::MAX - 36)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "too many samples for one WAV file"))?;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&PCM.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for &s in samples {
+        let q = (s * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+        out.extend_from_slice(&q.to_le_bytes());
+    }
+    w.write_all(&out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,5 +313,31 @@ mod tests {
             Err(WavError::NotRiffWave)
         ));
         assert!(matches!(read(&b"RI"[..]), Err(WavError::NotRiffWave)));
+    }
+
+    #[test]
+    fn write_then_read_round_trips_within_half_a_step() {
+        let samples: Vec<f32> = (0..1000).map(|i| ((i as f32) * 0.0137).sin() * 0.9).collect();
+        let mut file = Vec::new();
+        write_mono(&mut file, 8000, &samples).unwrap();
+        let back = read(&file[..]).unwrap();
+        assert_eq!(
+            back.format,
+            Format {
+                sample_rate: 8000,
+                channels: 1
+            }
+        );
+        for (a, b) in samples.iter().zip(&back.samples) {
+            assert!((a - b).abs() <= 0.5 / 32768.0 + f32::EPSILON, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn full_scale_input_clips_instead_of_wrapping() {
+        let mut file = Vec::new();
+        write_mono(&mut file, 8000, &[1.5, -1.5]).unwrap();
+        let back = read(&file[..]).unwrap();
+        assert_eq!(back.samples, vec![32767.0 / 32768.0, -1.0]);
     }
 }
