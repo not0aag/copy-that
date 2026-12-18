@@ -254,11 +254,16 @@ pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_
 /// tracked separately: each frame nudges whichever estimate it is closer to.
 fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    let Some(&peak) = mags.iter().max_by(|a, b| a.total_cmp(b)) else {
+    if mags.is_empty() {
         return runs;
-    };
-    let mut high = peak;
-    let mut low = mags.iter().copied().fold(f64::INFINITY, f64::min);
+    }
+    // Start from percentiles, not the extremes: a single noise spike would
+    // otherwise set the tone level far too high and the first characters
+    // would be lost while it decays.
+    let mut sorted = mags.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mut low = sorted[sorted.len() / 10];
+    let mut high = sorted[sorted.len() * 9 / 10];
     let mut on = false;
     for &m in mags {
         let mid = 0.5 * (high + low);
@@ -364,6 +369,15 @@ fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
         }
     }
     out
+}
+
+/// Detector bandwidth used by [`decode`]: wide enough for 40 wpm keying,
+/// narrow enough to reject 96% of the noise in a 2500 Hz passband.
+pub const DEFAULT_BANDWIDTH_HZ: f64 = 100.0;
+
+/// Decodes Morse audio keyed on `tone_hz`.
+pub fn decode(samples: &[f32], sample_rate: f64, tone_hz: f64) -> String {
+    decode_runs(&detect_keying(samples, sample_rate, tone_hz, DEFAULT_BANDWIDTH_HZ))
 }
 
 #[cfg(test)]
@@ -536,5 +550,19 @@ mod tests {
             })
             .collect();
         assert_eq!(decode_runs(&joined), "*");
+    }
+
+    #[test]
+    fn round_trip_through_noise() {
+        use crate::channel::add_noise;
+        let fs = 8000.0;
+        let text = "CQ CQ DE VE3XYZ VE3XYZ K";
+        let k = Keying::default();
+        // SNR in 2500 Hz; the 100 Hz detector sees about 14 dB more.
+        for (seed, snr) in [(1, 10.0), (2, 3.0), (3, 0.0)] {
+            let mut audio = synthesize(text, fs, &k);
+            add_noise(&mut audio, fs, snr, seed);
+            assert_eq!(decode(&audio, fs, k.tone_hz), text, "SNR {snr} dB");
+        }
     }
 }
