@@ -47,6 +47,49 @@ pub fn gain_at(taps: &[f64], sample_rate: f64, freq_hz: f64) -> f64 {
     (re * re + im * im).sqrt()
 }
 
+/// A FIR filter that keeps its own history, so audio can be fed in blocks of
+/// any size and the output is the same as filtering the whole signal at once.
+#[derive(Debug, Clone)]
+pub struct Fir {
+    taps: Vec<f64>,
+    // Each input is written twice, at i and i + len, so the newest `len`
+    // samples are always one contiguous slice and the inner loop has no
+    // wrap-around branch.
+    history: Vec<f64>,
+    pos: usize,
+}
+
+impl Fir {
+    /// Wraps a set of taps.
+    ///
+    /// # Panics
+    /// If `taps` is empty.
+    pub fn new(taps: Vec<f64>) -> Self {
+        assert!(!taps.is_empty(), "a filter needs at least one tap");
+        let n = taps.len();
+        Fir {
+            taps,
+            history: vec![0.0; 2 * n],
+            pos: 0,
+        }
+    }
+
+    /// Delay through the filter in samples, for linear-phase taps.
+    pub fn group_delay(&self) -> usize {
+        self.taps.len() / 2
+    }
+
+    /// Filters one sample.
+    pub fn process(&mut self, x: f64) -> f64 {
+        let n = self.taps.len();
+        self.pos = if self.pos == 0 { n - 1 } else { self.pos - 1 };
+        self.history[self.pos] = x;
+        self.history[self.pos + n] = x;
+        let window = &self.history[self.pos..self.pos + n];
+        window.iter().zip(&self.taps).map(|(a, b)| a * b).sum()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +129,28 @@ mod tests {
         for i in 0..taps.len() {
             assert!((taps[i] - taps[taps.len() - 1 - i]).abs() < 1e-15);
         }
+    }
+
+    #[test]
+    fn impulse_response_is_the_taps() {
+        let taps = vec![0.5, -0.25, 0.125, 1.0];
+        let mut f = Fir::new(taps.clone());
+        let out: Vec<f64> = (0..6).map(|i| f.process(if i == 0 { 1.0 } else { 0.0 })).collect();
+        assert_eq!(&out[..4], &taps[..]);
+        assert_eq!(&out[4..], &[0.0, 0.0]);
+    }
+
+    #[test]
+    fn block_size_does_not_change_the_output() {
+        let taps = lowpass(8000.0, 900.0, 31);
+        let input: Vec<f64> = (0..500).map(|i| ((i * 7919) % 101) as f64 / 50.0 - 1.0).collect();
+        let mut whole = Fir::new(taps.clone());
+        let a: Vec<f64> = input.iter().map(|&x| whole.process(x)).collect();
+        let mut pieces = Fir::new(taps);
+        let mut b = Vec::new();
+        for block in input.chunks(37) {
+            b.extend(block.iter().map(|&x| pieces.process(x)));
+        }
+        assert_eq!(a, b);
     }
 }
