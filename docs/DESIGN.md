@@ -157,11 +157,11 @@ against the keying that was sent:
 | --- | --- |
 | -5 dB | 0.6 |
 | -6 dB | 2.7 |
-| -7 dB | 8.2 |
+| -7 dB | 7.7 |
 
 That is far too few to explain a 25% character error rate at -6 dB. Decoding
 the same runs with the true dit length, instead of the tracked one, settles
-it (20 seeds each):
+it (20 seeds each; the same example prints this table too):
 
 | SNR | decoder as it is | same runs, true dit |
 | --- | --- | --- |

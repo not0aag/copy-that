@@ -20,9 +20,14 @@
 //! uses (runs shorter than a third of a dit merged away), so these are the
 //! errors the decoder actually has to deal with. A detected mark counts as
 //! overlapping a sent one when they share at least a third of a dit.
+//!
+//! The last two columns decode the same runs twice: with the decoder's own
+//! speed tracking, and with the dit length fixed at the true value. The gap
+//! between them is what the speed tracker costs.
 
 use copythat::channel::add_noise;
-use copythat::modes::cw::{self, DEFAULT_BANDWIDTH_HZ, Keying};
+use copythat::measure::character_error_rate;
+use copythat::modes::cw::{self, DEFAULT_BANDWIDTH_HZ, Keying, Run};
 
 const FS: f64 = 8000.0;
 const SEEDS: u64 = 20;
@@ -51,6 +56,33 @@ fn gap_class(units: f64) -> u8 {
     }
 }
 
+/// The decoder's classification with the dit length fixed at the true value
+/// instead of tracked: what decoding would give if speed tracking were
+/// perfect.
+fn decode_with_dit(runs: &[Run], dit: f64) -> String {
+    let runs = cw::merge_glitches(runs, dit / 3.0);
+    let (mut text, mut symbol) = (String::new(), String::new());
+    let first = runs.iter().position(|r| r.on).unwrap_or(runs.len());
+    for r in &runs[first..] {
+        let units = r.seconds / dit;
+        if r.on {
+            symbol.push(if units < 2.0 { '.' } else { '-' });
+            continue;
+        }
+        if units >= 2.0 && !symbol.is_empty() {
+            text.push(cw::char_for(&symbol).unwrap_or('*'));
+            symbol.clear();
+        }
+        if units >= 5.0 {
+            text.push(' ');
+        }
+    }
+    if !symbol.is_empty() {
+        text.push(cw::char_for(&symbol).unwrap_or('*'));
+    }
+    text.trim_end().to_string()
+}
+
 #[derive(Default)]
 struct Tally {
     sent: usize,
@@ -59,6 +91,8 @@ struct Tally {
     long_short: usize,
     false_marks: usize,
     gap: usize,
+    cer_tracked: f64,
+    cer_true_dit: f64,
 }
 
 fn main() {
@@ -68,14 +102,16 @@ fn main() {
     let clean = cw::synthesize(EXCHANGE, FS, &k);
 
     println!("per 100 sent marks, {SEEDS} seeds, Morse at 20 wpm");
-    println!("| SNR | missed | split | long/short | false | gap |");
-    println!("| --- | --- | --- | --- | --- | --- |");
-    for snr in [-3.0, -4.0, -5.0, -6.0, -7.0] {
+    println!("| SNR | missed | split | long/short | false | gap | CER | CER, true dit |");
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    for snr in [-3.0, -4.0, -5.0, -6.0, -7.0, -8.0] {
         let mut t = Tally::default();
         for seed in 0..SEEDS {
             let mut audio = clean.clone();
             add_noise(&mut audio, FS, snr, 1000 + seed);
             let runs = cw::detect_keying(&audio, FS, k.tone_hz, DEFAULT_BANDWIDTH_HZ);
+            t.cer_tracked += character_error_rate(EXCHANGE, &cw::decode_runs(&runs)).min(1.0);
+            t.cer_true_dit += character_error_rate(EXCHANGE, &decode_with_dit(&runs, dit)).min(1.0);
             let runs = cw::merge_glitches(&runs, dit / 3.0);
             let found = intervals(runs.iter().map(|r| (r.on, r.seconds)));
             // A detected mark belongs to a sent one if they share at least a
@@ -113,12 +149,14 @@ fn main() {
         }
         let per100 = |n: usize| 100.0 * n as f64 / t.sent as f64;
         println!(
-            "| {snr} dB | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
+            "| {snr} dB | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1}% | {:.1}% |",
             per100(t.missed),
             per100(t.split),
             per100(t.long_short),
             per100(t.false_marks),
-            per100(t.gap)
+            per100(t.gap),
+            100.0 * t.cer_tracked / SEEDS as f64,
+            100.0 * t.cer_true_dit / SEEDS as f64,
         );
     }
 }
