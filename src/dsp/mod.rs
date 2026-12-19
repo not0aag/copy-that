@@ -7,4 +7,5 @@ pub mod fir;
 pub mod goertzel;
 pub mod noise;
 pub mod oscillator;
+pub mod spectrogram;
 pub mod window;
