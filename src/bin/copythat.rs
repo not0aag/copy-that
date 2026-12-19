@@ -4,15 +4,21 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::process::ExitCode;
 
+use copythat::dsp::spectrogram::Spectrogram;
+use copythat::dsp::window::Window;
 use copythat::io::wav;
 use copythat::modes::cw;
+use copythat::picture::colormap::Colormap;
+use copythat::picture::waterfall::{self, Levels};
 
 const USAGE: &str = "\
 usage:
   copythat encode cw <text> <out.wav> [--wpm N] [--tone HZ] [--rate HZ]
   copythat decode cw <in.wav> [--tone HZ]
+  copythat waterfall <in.wav> <out.png> [--from HZ] [--to HZ] [--fft N]
 
-defaults: 20 wpm, 700 Hz tone, 8000 Hz sample rate";
+defaults: 20 wpm, 700 Hz tone, 8000 Hz sample rate;
+waterfall from 0 to 3000 Hz with a 1024-point FFT, a row every quarter frame";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -56,6 +62,32 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{text}");
             Ok(())
         }
+        ["waterfall", input, out] => {
+            let file = File::open(input).map_err(|e| format!("{input}: {e}"))?;
+            let audio = wav::read(BufReader::new(file)).map_err(|e| format!("{input}: {e}"))?;
+            let rate = audio.format.sample_rate as f64;
+            let size = option(&options, "fft", 1024.0)? as usize;
+            if !size.is_power_of_two() || size < 16 {
+                return Err(format!("--fft {size}: expected a power of two, 16 or more"));
+            }
+            let spectrogram = Spectrogram::new(size, size / 4, Window::BlackmanHarris);
+            let frames = spectrogram.frames(&audio.to_mono());
+            if frames.is_empty() {
+                return Err(format!("{input}: shorter than one {size}-point frame"));
+            }
+            let bin = spectrogram.bin_hz(rate);
+            let from = (option_or_zero(&options, "from", 0.0)? / bin).floor() as usize;
+            let to = ((option(&options, "to", 3000.0)? / bin).ceil() as usize).min(spectrogram.bins());
+            if from >= to {
+                return Err("--from must be below --to".to_string());
+            }
+            let levels = Levels::auto(&frames, from..to);
+            let picture = waterfall::render(&frames, from..to, levels, Colormap::Waterfall);
+            let file = File::create(out).map_err(|e| format!("{out}: {e}"))?;
+            picture
+                .write_png(&mut BufWriter::new(file))
+                .map_err(|e| format!("{out}: {e}"))
+        }
         _ => Err(USAGE.to_string()),
     }
 }
@@ -91,5 +123,13 @@ fn option(options: &[(String, String)], name: &str, default: f64) -> Result<f64,
             .ok()
             .filter(|x| x.is_finite() && *x > 0.0)
             .ok_or_else(|| format!("--{name} {v}: expected a positive number")),
+    }
+}
+
+/// Like `option`, but zero is allowed (a frequency range can start at DC).
+fn option_or_zero(options: &[(String, String)], name: &str, default: f64) -> Result<f64, String> {
+    match options.iter().rev().find(|(k, _)| k == name) {
+        Some((_, v)) if v.parse::<f64>() == Ok(0.0) => Ok(0.0),
+        _ => option(options, name, default),
     }
 }
