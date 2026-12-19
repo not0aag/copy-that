@@ -76,7 +76,7 @@ impl Fft {
         false
     }
 
-    /// Forward transform in place, X[k] = sum x[n] e^(-2 pi i k n / N), with
+    /// Forward transform in place, `X[k] = sum x[n] exp(-2 pi i k n / N)`, with
     /// no scaling.
     ///
     /// # Panics
