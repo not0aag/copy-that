@@ -371,8 +371,10 @@ fn initial_dit(marks: &[f64]) -> Option<f64> {
     Some(0.5 * (a + b / 3.0))
 }
 
-/// Merges runs shorter than `min_s` into their neighbours.
-fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
+/// Merges runs shorter than `min_s` into their neighbours: a noise spike in
+/// a gap and a dropout inside a mark both disappear. [`decode_runs`] calls
+/// this with a third of its dit estimate.
+pub fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::with_capacity(runs.len());
     for r in runs {
         let mut r = *r;
