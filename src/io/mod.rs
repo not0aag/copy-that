@@ -2,5 +2,6 @@
 //! the image modes need.
 
 pub mod checksum;
+pub mod deflate;
 pub mod png;
 pub mod wav;

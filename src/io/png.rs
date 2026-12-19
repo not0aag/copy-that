@@ -1,13 +1,13 @@
 //! A small PNG writer for the waterfalls, plots and decoded pictures.
 //!
-//! The image data goes into "stored" deflate blocks, which zlib defines as
-//! uncompressed. The files come out larger than a compressing encoder would
-//! make them, but every PNG reader accepts them and the writer stays a page of
-//! code with nothing to get wrong.
+//! Scanlines are written unfiltered and compressed by the crate's own
+//! deflate encoder. The pictures this crate draws are flat colour with thin
+//! lines, which LZ77 shrinks well without PNG's prediction filters.
 
 use std::io::{self, Write};
 
-use super::checksum::{Crc32, adler32};
+use super::checksum::Crc32;
+use super::deflate;
 
 /// How the bytes of each pixel are laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,6 @@ impl ColorType {
 }
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
-const MAX_STORED: usize = 65_535;
 
 fn chunk(w: &mut impl Write, kind: &[u8; 4], data: &[u8]) -> io::Result<()> {
     let len = u32::try_from(data.len()).map_err(|_| io::Error::other("PNG chunk over 4 GiB"))?;
@@ -46,29 +45,6 @@ fn chunk(w: &mut impl Write, kind: &[u8; 4], data: &[u8]) -> io::Result<()> {
     w.write_all(kind)?;
     w.write_all(data)?;
     w.write_all(&crc.finish().to_be_bytes())
-}
-
-/// Wraps raw bytes in a zlib stream made of stored blocks.
-fn zlib_stored(raw: &[u8]) -> Vec<u8> {
-    let blocks = raw.len().div_ceil(MAX_STORED).max(1);
-    let mut out = Vec::with_capacity(raw.len() + 5 * blocks + 6);
-    // CMF: deflate with a 32 KiB window. FLG: no dictionary, check bits so
-    // that CMF*256 + FLG is a multiple of 31.
-    out.extend_from_slice(&[0x78, 0x01]);
-    let mut parts = raw.chunks(MAX_STORED).peekable();
-    if parts.peek().is_none() {
-        out.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(part) = parts.next() {
-        let last = parts.peek().is_none();
-        let len = part.len() as u16;
-        out.push(u8::from(last));
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(!len).to_le_bytes());
-        out.extend_from_slice(part);
-    }
-    out.extend_from_slice(&adler32(raw).to_be_bytes());
-    out
 }
 
 /// Writes an 8-bit image. `pixels` holds `height` rows of `width` pixels,
@@ -102,7 +78,7 @@ pub fn write(w: &mut impl Write, width: u32, height: u32, color: ColorType, pixe
 
     w.write_all(&SIGNATURE)?;
     chunk(w, b"IHDR", &ihdr)?;
-    chunk(w, b"IDAT", &zlib_stored(&raw))?;
+    chunk(w, b"IDAT", &deflate::zlib(&raw))?;
     chunk(w, b"IEND", &[])
 }
 
@@ -111,8 +87,8 @@ mod tests {
     use super::super::checksum::crc32;
     use super::*;
 
-    /// Reads back what `write` produced: checks every CRC, unpacks the stored
-    /// blocks, checks the Adler-32 and strips the filter bytes.
+    /// Reads back what `write` produced: checks every CRC, inflates the image
+    /// data (which checks the Adler-32) and strips the filter bytes.
     fn read_back(png: &[u8]) -> (u32, u32, u8, Vec<u8>) {
         assert_eq!(&png[..8], &SIGNATURE);
         let mut at = 8;
@@ -136,22 +112,7 @@ mod tests {
             }
             at += 12 + len;
         }
-        assert_eq!((u16::from(zlib[0]) << 8 | u16::from(zlib[1])) % 31, 0);
-        let mut raw = Vec::new();
-        let mut i = 2;
-        loop {
-            let last = zlib[i] & 1 == 1;
-            assert_eq!(zlib[i] >> 1, 0, "not a stored block");
-            let len = u16::from_le_bytes([zlib[i + 1], zlib[i + 2]]);
-            let nlen = u16::from_le_bytes([zlib[i + 3], zlib[i + 4]]);
-            assert_eq!(len, !nlen);
-            raw.extend_from_slice(&zlib[i + 5..i + 5 + len as usize]);
-            i += 5 + len as usize;
-            if last {
-                break;
-            }
-        }
-        assert_eq!(u32::from_be_bytes(zlib[i..i + 4].try_into().unwrap()), adler32(&raw));
+        let raw = super::super::deflate::inflate(&zlib);
         let bpp = if color == 2 { 3 } else { 1 };
         let row = width as usize * bpp;
         let mut pixels = Vec::new();
@@ -179,8 +140,8 @@ mod tests {
     }
 
     #[test]
-    fn large_image_spans_several_stored_blocks() {
-        // 300 x 300 RGB is 270,300 bytes of scanlines: five stored blocks.
+    fn large_image_round_trips() {
+        // 270,300 bytes of scanlines with a 251-byte repeat across rows.
         let pixels: Vec<u8> = (0..300 * 300 * 3).map(|i| (i % 251) as u8).collect();
         let mut png = Vec::new();
         write(&mut png, 300, 300, ColorType::Rgb, &pixels).unwrap();
