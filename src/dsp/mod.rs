@@ -2,6 +2,7 @@
 
 pub mod agc;
 pub mod biquad;
+pub mod fft;
 pub mod fir;
 pub mod goertzel;
 pub mod noise;
