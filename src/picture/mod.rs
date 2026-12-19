@@ -3,6 +3,7 @@
 //! every picture can be regenerated from the code.
 
 pub mod canvas;
+pub mod chart;
 pub mod colormap;
 pub mod font;
 pub mod waterfall;
