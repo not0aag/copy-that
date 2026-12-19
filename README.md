@@ -38,9 +38,12 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | -7 dB | 93.1% |
 | -8 dB and below | nothing usable |
 
-The fall between -5 and -7 dB is the detector's threshold starting to split
-noise into extra dits. A trained ear still copies at -10 dB or lower, so
-that is the next thing to work on.
+Most of the fall between -5 and -7 dB is not noise fooling the detector but
+the speed tracker: one misread element shifts the dit estimate and the
+characters after it are read against the wrong length. Decoding the same
+detector output with the true dit length gives 6.7% at -6 dB instead of 25%.
+[docs/DESIGN.md](docs/DESIGN.md) has the measurement. A trained ear still
+copies at -10 dB or lower, so there is plenty left to win.
 
 The decoder follows changes in sending speed. It keeps the last ten marks,
 splits them into dits and dahs, and takes the dit length from that. When the

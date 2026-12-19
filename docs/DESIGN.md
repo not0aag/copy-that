@@ -147,14 +147,41 @@ removes most single-frame noise spikes.
 
 ### Where it breaks
 
-Copy is clean to -4 dB and falls apart between -5 and -7 dB. At -6 dB the
-detector's 200 Hz sees about 5 dB SNR (a few dB more while the tone is on,
-since the quoted power includes the gaps). That is enough for noise to cross
-the threshold inside long gaps and dip below it inside dahs, so elements
-split and merge. The glitch filter catches the shortest of those, not all. The work
-planned next attacks this directly: integrating over a dit instead of a
-fixed 100 Hz filter, a threshold that follows the local level, and soft
-decisions instead of hard on/off frames.
+Copy is clean to -4 dB and falls apart between -5 and -7 dB. The obvious
+suspect was the detector: at -6 dB its 200 Hz sees only about 5 dB SNR, so
+noise should split dahs and add false dits. `examples/morse_errors.rs`
+checked that by lining the detector's runs (after the glitch filter) up
+against the keying that was sent:
+
+| SNR | marks or gaps wrong, per 100 sent marks |
+| --- | --- |
+| -5 dB | 0.6 |
+| -6 dB | 2.7 |
+| -7 dB | 8.2 |
+
+That is far too few to explain a 25% character error rate at -6 dB. Decoding
+the same runs with the true dit length, instead of the tracked one, settles
+it (20 seeds each):
+
+| SNR | decoder as it is | same runs, true dit |
+| --- | --- | --- |
+| -5 dB | 2.2% | 1.4% |
+| -6 dB | 24.9% | 6.7% |
+| -7 dB | 93.1% | 18.9% |
+| -8 dB | 100% | 45.0% |
+
+Most of the cliff is the speed tracker. One bad element, a dah read short or
+a dit stretched by noise, lands in the ten-mark window, the two-means split
+moves, the dit estimate jumps, and every element after it is classified
+against the wrong length until the window refills. One detector error turns
+into several character errors.
+
+So the next work starts in the decoder: a dit estimate that one outlier
+cannot move (a median, or two-means with outlier rejection), and a check
+that a new estimate explains the recent marks better than the old one
+before it is accepted. The detector improvements (integrating over a dit,
+a locally tracked threshold, soft decisions) come after, measured the same
+way.
 
 ## PNG output
 
