@@ -12,19 +12,107 @@ use std::fs::File;
 use std::io::BufWriter;
 
 use copythat::channel::add_noise;
+use copythat::dsp::spectrogram::Spectrogram;
+use copythat::dsp::window::Window;
 use copythat::measure::character_error_rate;
 use copythat::modes::cw::{self, Keying};
-use copythat::picture::chart::{Axis, Chart, Series};
+use copythat::picture::canvas::Canvas;
+use copythat::picture::chart::{Axis, Chart, Series, colors};
+use copythat::picture::colormap::Colormap;
+use copythat::picture::font::{GLYPH_HEIGHT, draw_text, text_width};
+use copythat::picture::waterfall::{self, Levels};
 
 const FS: f64 = 8000.0;
 const SEEDS: u64 = 20;
 const EXCHANGE: &str = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
 
-fn save(chart: &Chart, name: &str) {
+fn save(picture: &Canvas, name: &str) {
     let path = format!("docs/images/{name}");
     let mut out = BufWriter::new(File::create(&path).expect("run from the repository root"));
-    chart.render().write_png(&mut out).expect("write PNG");
+    picture.write_png(&mut out).expect("write PNG");
     println!("wrote {path}");
+}
+
+/// A call heard at -5 dB, the edge of what the decoder copies cleanly: the
+/// waterfall of the audio with the decoder's output printed under it.
+fn morse_waterfall() {
+    let text = "CQ CQ DE VE3XYZ VE3XYZ K";
+    let snr = -5.0;
+    let k = Keying::default();
+    let mut audio = cw::synthesize(text, FS, &k);
+    add_noise(&mut audio, FS, snr, 7);
+    let decoded = cw::decode(&audio, FS, k.tone_hz);
+    println!("\nwaterfall at {snr} dB: sent {text:?}, decoded {decoded:?}");
+
+    let spec = Spectrogram::new(512, 160, Window::BlackmanHarris);
+    let frames = spec.frames(&audio);
+    let bin_hz = spec.bin_hz(FS);
+    let (lo, hi) = ((450.0 / bin_hz) as usize, (950.0 / bin_hz) as usize);
+    let levels = Levels::auto(&frames, lo..hi);
+    let row = 5;
+    let fall = waterfall::render_across(&frames, lo..hi, levels, Colormap::Waterfall, row);
+
+    let scale = 2;
+    let line = (GLYPH_HEIGHT * scale) as i64;
+    let left = 90;
+    let top = 14;
+    let width = left as usize + fall.width() + 20;
+    let height = top as usize + fall.height() + 3 * line as usize + 44;
+    let mut pic = Canvas::new(width, height, colors::BACKGROUND);
+    for y in 0..fall.height() {
+        for x in 0..fall.width() {
+            pic.set(left + x as i64, top + y as i64, fall.get(x, y).expect("inside"));
+        }
+    }
+    // Frequency labels: the bin a frequency falls in, counted up from the bottom.
+    for hz in [500.0, 700.0, 900.0] {
+        let y = top + fall.height() as i64 - ((hz / bin_hz - lo as f64 + 0.5) * row as f64) as i64;
+        pic.line(left - 6, y, left - 1, y, colors::INK);
+        let label = format!("{hz:.0} HZ");
+        draw_text(
+            &mut pic,
+            left - 10 - text_width(&label, scale) as i64,
+            y - line / 2,
+            &label,
+            colors::INK,
+            scale,
+        );
+    }
+    // Time ticks every two seconds.
+    let seconds_per_column = spec.hop() as f64 / FS;
+    let bottom = top + fall.height() as i64;
+    let mut t = 0.0;
+    while t / seconds_per_column < fall.width() as f64 {
+        let x = left + (t / seconds_per_column) as i64;
+        pic.line(x, bottom, x, bottom + 5, colors::INK);
+        let label = format!("{t:.0} S");
+        draw_text(
+            &mut pic,
+            x - text_width(&label, scale) as i64 / 2,
+            bottom + 9,
+            &label,
+            colors::INK,
+            scale,
+        );
+        t += 2.0;
+    }
+    draw_text(
+        &mut pic,
+        left,
+        bottom + line + 20,
+        &format!("SENT     {text}"),
+        colors::INK,
+        scale,
+    );
+    draw_text(
+        &mut pic,
+        left,
+        bottom + 2 * line + 28,
+        &format!("DECODED  {decoded}"),
+        [250, 220, 70],
+        scale,
+    );
+    save(&pic, "cw-waterfall.png");
 }
 
 /// Mean character error rate over the seeds, capped at 1 per message: past
@@ -70,9 +158,10 @@ fn morse_error_rate() {
             color: [250, 220, 70],
         }],
     };
-    save(&chart, "cw-error-rate.png");
+    save(&chart.render(), "cw-error-rate.png");
 }
 
 fn main() {
+    morse_waterfall();
     morse_error_rate();
 }
