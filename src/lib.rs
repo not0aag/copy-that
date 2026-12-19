@@ -14,3 +14,4 @@ pub mod dsp;
 pub mod io;
 pub mod measure;
 pub mod modes;
+pub mod picture;
