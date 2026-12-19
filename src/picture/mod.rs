@@ -4,4 +4,5 @@
 
 pub mod canvas;
 pub mod colormap;
+pub mod font;
 pub mod waterfall;
