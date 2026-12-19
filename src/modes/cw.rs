@@ -390,7 +390,9 @@ fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
 }
 
 /// Detector bandwidth used by [`decode`]: wide enough for 40 wpm keying,
-/// narrow enough to reject 96% of the noise in a 2500 Hz passband.
+/// narrow enough to reject 92% of the noise in a 2500 Hz passband. The
+/// low-pass works on the mixed-down signal, so it keeps 100 Hz either side of
+/// the tone: 200 Hz of the passband, not 100.
 pub const DEFAULT_BANDWIDTH_HZ: f64 = 100.0;
 
 /// Decodes Morse audio keyed on `tone_hz`.
@@ -576,7 +578,8 @@ mod tests {
         let fs = 8000.0;
         let text = "CQ CQ DE VE3XYZ VE3XYZ K";
         let k = Keying::default();
-        // SNR in 2500 Hz; the 100 Hz detector sees about 14 dB more.
+        // SNR in 2500 Hz; the detector keeps 200 Hz of it, so it sees about
+        // 11 dB more.
         for (seed, snr) in [(1, 10.0), (2, 3.0), (3, 0.0)] {
             let mut audio = synthesize(text, fs, &k);
             add_noise(&mut audio, fs, snr, seed);
