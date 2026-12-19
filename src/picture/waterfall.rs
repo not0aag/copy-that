@@ -59,6 +59,30 @@ pub fn render(frames: &[Frame], bins: Range<usize>, levels: Levels, map: Colorma
     canvas
 }
 
+/// Like [`render`] turned on its side: time runs left to right and
+/// frequency rises up the picture, one column per frame and `row_height`
+/// pixels per bin. This is the shape that fits a README page, where a
+/// message is long and the passband of interest is narrow.
+///
+/// # Panics
+///
+/// As [`render`], or if `row_height` is zero.
+pub fn render_across(frames: &[Frame], bins: Range<usize>, levels: Levels, map: Colormap, row_height: usize) -> Canvas {
+    assert!(
+        !frames.is_empty() && !bins.is_empty() && row_height > 0,
+        "nothing to draw"
+    );
+    let h = bins.len() * row_height;
+    let mut canvas = Canvas::new(frames.len(), h, map.rgb(0.0));
+    for (x, frame) in frames.iter().enumerate() {
+        for (i, &db) in frame[bins.clone()].iter().enumerate() {
+            let top = (h - (i + 1) * row_height) as i64;
+            canvas.fill_rect(x as i64, top, 1, row_height as i64, map.rgb(levels.position(db)));
+        }
+    }
+    canvas
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +140,26 @@ mod tests {
         assert_eq!(pic.width(), 2);
         assert_eq!(pic.get(0, 0), Some([255, 255, 255]));
         assert_eq!(pic.get(1, 0), Some([0, 0, 0]));
+    }
+
+    #[test]
+    fn across_is_the_same_picture_turned_with_low_frequencies_at_the_bottom() {
+        let frames: Vec<Frame> = (0..4)
+            .map(|t| (0..3).map(|b| -10.0 * (t + 4 * b) as f32).collect())
+            .collect();
+        let levels = Levels {
+            floor_db: -110.0,
+            ceiling_db: 0.0,
+        };
+        let down = render(&frames, 0..3, levels, Colormap::Gray);
+        let across = render_across(&frames, 0..3, levels, Colormap::Gray, 2);
+        assert_eq!((across.width(), across.height()), (4, 6));
+        for t in 0..4 {
+            for b in 0..3 {
+                let want = down.get(b, t);
+                assert_eq!(across.get(t, 5 - 2 * b), want, "frame {t} bin {b}");
+                assert_eq!(across.get(t, 4 - 2 * b), want, "frame {t} bin {b}");
+            }
+        }
     }
 }
