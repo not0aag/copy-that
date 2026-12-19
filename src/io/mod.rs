@@ -1,3 +1,5 @@
-//! Reading and writing audio files.
+//! Reading and writing audio files, and writing the pictures the README and
+//! the image modes need.
 
+pub mod checksum;
 pub mod wav;
