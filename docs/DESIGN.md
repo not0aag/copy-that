@@ -145,43 +145,44 @@ The cut points sit between the ideal lengths (1 and 3; 1, 3 and 7). Marks
 shorter than a third of a dit are merged into the gap around them, which
 removes most single-frame noise spikes.
 
-### Where it breaks
+### Where it breaks, and what fixed the first break
 
-Copy is clean to -4 dB and falls apart between -5 and -7 dB. The obvious
-suspect was the detector: at -6 dB its 200 Hz sees only about 5 dB SNR, so
-noise should split dahs and add false dits. `examples/morse_errors.rs`
-checked that by lining the detector's runs (after the glitch filter) up
-against the keying that was sent:
+Copy used to fall off a cliff between -5 and -7 dB: 25% of characters wrong
+at -6 dB, 93% at -7. The obvious suspect was the detector, since at -6 dB
+its 200 Hz sees only about 5 dB SNR. `examples/morse_errors.rs` checked that
+by lining the detector's runs (after the glitch filter) up against the
+keying that was sent, and found only 2.7 marks or gaps wrong per 100 sent
+marks at -6 dB: far too few for 25% character errors.
 
-| SNR | marks or gaps wrong, per 100 sent marks |
-| --- | --- |
-| -5 dB | 0.6 |
-| -6 dB | 2.7 |
-| -7 dB | 7.7 |
+The same example decodes the runs a second time with the dit length fixed at
+its true value, and that copy was much better (6.7% at -6 dB). That pointed
+at the dit estimate, and a trace of it showed where it went wrong: not in
+the running updates but in the very first estimate. It was taken from every
+detected mark, and at low SNR many of those are noise spikes of 10 to 20 ms.
+They pulled the short cluster down, so the first estimate came out at 35 ms
+for a 60 ms dit. The glitch filter's cut is a third of the dit, so it fell
+to 12 ms and let through most of the spikes it exists to remove.
 
-That is far too few to explain a 25% character error rate at -6 dB. Decoding
-the same runs with the true dit length, instead of the tracked one, settles
-it (20 seeds each; the same example prints this table too):
+The fix merges glitches, re-estimates the dit from what is left, and repeats
+until the estimate moves by less than 1%. Character error rate, 20 seeds:
 
-| SNR | decoder as it is | same runs, true dit |
+| SNR | before | after |
 | --- | --- | --- |
-| -5 dB | 2.2% | 1.4% |
-| -6 dB | 24.9% | 6.7% |
-| -7 dB | 93.1% | 18.9% |
-| -8 dB | 100% | 45.0% |
+| -5 dB | 2.2% | 0.4% |
+| -6 dB | 24.9% | 2.1% |
+| -7 dB | 93.1% | 6.2% |
+| -8 dB | 100% | 22% |
 
-Most of the cliff is the speed tracker. One bad element, a dah read short or
-a dit stretched by noise, lands in the ten-mark window, the two-means split
-moves, the dit estimate jumps, and every element after it is classified
-against the wrong length until the window refills. One detector error turns
-into several character errors.
+The tracked decoder now does better than decoding with the true dit (6.7%
+at -6 dB, 19% at -7), because it adapts to the lengths the detector
+actually produces, which noise and the filter's rise time stretch a little.
 
-So the next work starts in the decoder: a dit estimate that one outlier
-cannot move (a median, or two-means with outlier rejection), and a check
-that a new estimate explains the recent marks better than the old one
-before it is accepted. The detector improvements (integrating over a dit,
-a locally tracked threshold, soft decisions) come after, measured the same
-way.
+What is left: at -6 dB half of the remaining edits (11 of 22 over 20 seeds)
+fall in the first and last words, which are only a quarter of the text.
+That is where the threshold levels and the speed window have the least
+history. After that come the detector improvements (integrating over a dit
+instead of a fixed filter, a locally tracked threshold, soft decisions),
+measured the same way.
 
 ## PNG output
 
