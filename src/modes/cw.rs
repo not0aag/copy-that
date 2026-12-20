@@ -288,11 +288,11 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
 
 /// Turns measured runs back into text.
 ///
-/// The dit length is not known in advance. It comes from splitting the most
-/// recent marks into a short and a long group, so a sender who speeds up or
-/// slows down is followed within a word or two. While the recent marks are
-/// all one length (a run of E, I, S, H or T, M, O), each element nudges the
-/// estimate instead.
+/// The dit length is not known in advance and drifts as a person sends. It
+/// is tracked twice, forwards and backwards through the message, and each
+/// element is read with whichever estimate has already settled at that
+/// point, so a change of speed costs no characters on either side of it,
+/// and neither do the first few characters of a message.
 /// Marks shorter than a third of a dit are treated as noise and merged into
 /// the gap around them.
 ///
@@ -318,7 +318,16 @@ pub fn decode_runs(runs: &[Run]) -> String {
             break;
         }
     }
-    let mut recent: std::collections::VecDeque<f64> = std::collections::VecDeque::with_capacity(RECENT_MARKS);
+    let runs = &runs[runs.iter().position(|r| r.on).unwrap_or(runs.len())..];
+
+    // Track the speed forwards and backwards. Each pass is only behind where
+    // the speed has just changed, and the two are behind on opposite sides
+    // of a change, so for every run one of them has already settled.
+    let forward = track(runs.iter(), dit);
+    let mut backward = track(runs.iter().rev(), dit);
+    backward.reverse();
+    let chosen = combine(runs, &forward, &backward);
+
     let mut text = String::new();
     let mut symbol = String::new();
     let flush = |symbol: &mut String, text: &mut String| {
@@ -327,24 +336,10 @@ pub fn decode_runs(runs: &[Run]) -> String {
             symbol.clear();
         }
     };
-    let first = runs.iter().position(|r| r.on).unwrap_or(runs.len());
-    for r in &runs[first..] {
+    for (r, dit) in runs.iter().zip(chosen) {
         let units = r.seconds / dit;
         if r.on {
-            let (sym, ideal) = if units < 2.0 { ('.', 1.0) } else { ('-', 3.0) };
-            symbol.push(sym);
-            if recent.len() == RECENT_MARKS {
-                recent.pop_front();
-            }
-            recent.push_back(r.seconds);
-            let (lo, hi) = recent
-                .iter()
-                .fold((f64::INFINITY, 0.0f64), |(lo, hi), &m| (lo.min(m), hi.max(m)));
-            if hi >= 2.0 * lo {
-                dit = initial_dit(recent.make_contiguous()).unwrap_or(dit);
-            } else {
-                dit += 0.2 * (r.seconds / ideal - dit);
-            }
+            symbol.push(if units < 2.0 { '.' } else { '-' });
         } else if units >= 5.0 {
             flush(&mut symbol, &mut text);
             text.push(' ');
@@ -354,6 +349,80 @@ pub fn decode_runs(runs: &[Run]) -> String {
     }
     flush(&mut symbol, &mut text);
     text.trim_end().to_string()
+}
+
+/// Runs the speed tracker over `runs` in the order given and returns, for
+/// each run, the dit length in force when it arrived.
+///
+/// The estimate comes from splitting the most recent marks into a short and a
+/// long group. While the recent marks are all one length there is nothing to
+/// split, so each element nudges the estimate instead.
+fn track<'a>(runs: impl Iterator<Item = &'a Run>, mut dit: f64) -> Vec<f64> {
+    let mut recent: std::collections::VecDeque<f64> = std::collections::VecDeque::with_capacity(RECENT_MARKS);
+    let mut out = Vec::new();
+    for r in runs {
+        out.push(dit);
+        if !r.on {
+            continue;
+        }
+        let ideal = if r.seconds / dit < 2.0 { 1.0 } else { 3.0 };
+        if recent.len() == RECENT_MARKS {
+            recent.pop_front();
+        }
+        recent.push_back(r.seconds);
+        let (lo, hi) = recent
+            .iter()
+            .fold((f64::INFINITY, 0.0f64), |(lo, hi), &m| (lo.min(m), hi.max(m)));
+        if hi >= 2.0 * lo {
+            dit = initial_dit(recent.make_contiguous()).unwrap_or(dit);
+        } else {
+            dit += 0.2 * (r.seconds / ideal - dit);
+        }
+    }
+    out
+}
+
+/// Picks, for each run, the forward or the backward estimate.
+///
+/// Where the two agree it makes no difference. Where they disagree, one
+/// pass is lagging behind a speed change, the start of the message (the
+/// forward pass has no history yet) or its end (likewise backwards). Within
+/// each stretch of disagreement there is one point where the sender's speed
+/// changed: before it the forward pass is right, after it the backward pass.
+/// The point chosen is the one that leaves the marks closest to whole dits
+/// and dahs.
+fn combine(runs: &[Run], forward: &[f64], backward: &[f64]) -> Vec<f64> {
+    let disagree = |i: usize| forward[i].max(backward[i]) > 1.25 * forward[i].min(backward[i]);
+    let mut chosen = forward.to_vec();
+    let mut i = 0;
+    while i < runs.len() {
+        if !disagree(i) {
+            i += 1;
+            continue;
+        }
+        let a = i;
+        while i < runs.len() && disagree(i) {
+            i += 1;
+        }
+        let b = i;
+        let cost = |split: usize| -> f64 {
+            (a..b)
+                .filter(|&j| runs[j].on)
+                .map(|j| misfit(runs[j].seconds, if j < split { forward[j] } else { backward[j] }))
+                .sum()
+        };
+        let split = (a..=b).min_by(|&x, &y| cost(x).total_cmp(&cost(y))).unwrap_or(a);
+        chosen[split..b].copy_from_slice(&backward[split..b]);
+    }
+    chosen
+}
+
+/// How badly `dit` explains a mark: its distance from the nearer of one and
+/// three dits, as a fraction of that length, squared.
+fn misfit(mark: f64, dit: f64) -> f64 {
+    let units = mark / dit;
+    let ideal = if units < 2.0 { 1.0 } else { 3.0 };
+    ((units - ideal) / ideal).powi(2)
 }
 
 /// How many of the latest marks the dit estimate is taken from: about three
@@ -641,9 +710,10 @@ mod tests {
     }
 
     #[test]
-    fn recovers_within_a_word_when_the_sender_doubles_speed() {
-        // 15 wpm for the call, then 30 wpm for the rest, as when a sender
-        // relaxes after the exchange starts.
+    fn follows_the_sender_through_a_change_of_speed_in_either_direction() {
+        // The call at one speed, the rest at double or half that, as when a
+        // sender relaxes once the exchange starts or slows down for a weak
+        // station. Every element on both sides of the change must be read.
         let fs = 8000.0;
         let slow = Keying {
             wpm: 15.0,
@@ -653,15 +723,16 @@ mod tests {
             wpm: 30.0,
             ..Keying::default()
         };
-        let mut audio = synthesize("VE3XYZ DE K1ABC", fs, &slow);
-        audio.extend(std::iter::repeat_n(0.0, (7.0 * fast.dit_s() * fs) as usize));
-        audio.extend(synthesize("GM OM TNX FER CALL", fs, &fast));
-        let got = decode(&audio, fs, 700.0);
-        // At double speed every fast dah first looks like a slow dit, so the
-        // first word after the change ("GM OM", ten marks) is lost while the
-        // window fills. Reading it back once the new speed is known is a
-        // later improvement.
-        assert!(got.starts_with("VE3XYZ DE K1ABC"), "{got}");
-        assert!(got.ends_with(" TNX FER CALL"), "{got}");
+        for (first, second) in [(&slow, &fast), (&fast, &slow)] {
+            let mut audio = synthesize("VE3XYZ DE K1ABC", fs, first);
+            audio.extend(std::iter::repeat_n(0.0, (7.0 * second.dit_s() * fs) as usize));
+            audio.extend(synthesize("GM OM TNX FER CALL", fs, second));
+            let got = decode(&audio, fs, 700.0);
+            assert_eq!(
+                got, "VE3XYZ DE K1ABC GM OM TNX FER CALL",
+                "{} to {} wpm",
+                first.wpm, second.wpm
+            );
+        }
     }
 }
