@@ -131,19 +131,37 @@ The result is a list of on and off runs with their lengths.
 
 ### Decoding
 
-The dit length is not known in advance and drifts as a person sends. The
-decoder keeps the ten most recent marks (about three characters) and splits
-them into a short and a long cluster with two-means. The dit estimate is the
+The dit length is not known in advance and drifts as a person sends. A
+tracker keeps the ten most recent marks (about three characters) and splits
+them into a short and a long cluster with two-means; the dit estimate is the
 average of the short cluster's mean and a third of the long cluster's mean.
 While the recent marks are all one length (a run of E, I, S, H or T, M, O)
 there is nothing to split, so each element nudges the estimate by 20% toward
 what its own length implies.
 
+A tracker that only looks back is always behind a change: after a sender
+doubles speed, the first ten fast marks are read against the old dit and the
+whole first word is lost. So the tracker runs twice, forwards and backwards
+through the message. Each pass lags on a different side of a change, and
+both lag at the end they start from. Where the two estimates agree within
+25% either will do. Where they disagree, there is one point in that stretch
+where the sender's speed changed: before it the forward estimate is right,
+after it the backward one. The decoder tries every split point and keeps
+the one with the smallest misfit, the sum over the marks of
+
+$$\left(\frac{m/d - k}{k}\right)^2, \qquad k = \begin{cases}1 & m/d < 2\\3 & \text{otherwise}\end{cases}$$
+
+for mark length $m$ and dit estimate $d$: how far each mark sits from a whole
+dit or dah.
+
 With the dit known, runs are classified by length in dits: marks under 2 are
 dits, longer ones dahs; gaps of 2 or more end a character, 5 or more a word.
-The cut points sit between the ideal lengths (1 and 3; 1, 3 and 7). Marks
-shorter than a third of a dit are merged into the gap around them, which
-removes most single-frame noise spikes.
+The cut points sit between the ideal lengths (1 and 3; 1, 3 and 7). Before
+any of this, runs shorter than a third of a dit are merged into their
+neighbours, which removes most single-frame noise spikes and dropouts. The
+first dit estimate counts every detected mark, spikes included, so the
+merge and the estimate are repeated until the estimate settles (next
+section).
 
 ### Where it breaks, and what fixed the first break
 
@@ -176,6 +194,9 @@ until the estimate moves by less than 1%. Character error rate, 20 seeds:
 The tracked decoder now does better than decoding with the true dit (6.7%
 at -6 dB, 19% at -7), because it adapts to the lengths the detector
 actually produces, which noise and the filter's rise time stretch a little.
+
+Tracking the speed in both directions (previous section) brought -6 dB to
+1.9% and -7 dB to 5.9%.
 
 What is left: at -6 dB half of the remaining edits (11 of 22 over 20 seeds)
 fall in the first and last words, which are only a quarter of the text.

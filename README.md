@@ -11,8 +11,9 @@ can be tested against signals whose content is known exactly.
 
 A Morse call at -6 dB SNR. Every pixel is drawn by this crate: the noise,
 the FFT, the colour map, the font and the PNG encoder. The decoder gets the
-middle of the message right and misses the first and last characters, where
-it has the least to go on; that is the next thing to fix.
+middle of the message right and misses the first and last characters. At
+the edges the detector's levels have the least history to go on; that is
+the next thing to fix.
 
 ## How well the Morse decoder copies
 
@@ -25,13 +26,12 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 
 | SNR in 2500 Hz | characters wrong |
 | --- | --- |
-| -3 dB and above | 0.0% |
-| -4 dB | 0.3% |
+| -4 dB and above | 0.0% |
 | -5 dB | 0.4% |
-| -6 dB | 2.1% |
-| -7 dB | 6.2% |
+| -6 dB | 1.9% |
+| -7 dB | 5.9% |
 | -8 dB | 22% |
-| -9 dB | 56% |
+| -9 dB | 55% |
 | -10 dB and below | nothing usable |
 
 Until the latest change the curve fell off a cliff at -6 dB (25% wrong). The
@@ -42,10 +42,11 @@ the filter, until the estimate settles, moved the cliff down by about 3 dB.
 [docs/DESIGN.md](docs/DESIGN.md) has the measurements. A trained ear still
 copies around -10 dB, so there is more to win.
 
-The decoder follows changes in sending speed. It keeps the last ten marks,
-splits them into dits and dahs, and takes the dit length from that. When the
-speed doubles mid-message the first word after the change is lost while the
-window refills.
+The decoder follows changes in sending speed. It estimates the dit length
+from the last ten marks, once reading forwards through the message and once
+backwards, and reads each element with whichever estimate has already
+settled there. A sender who doubles or halves their speed mid-message loses
+no characters on either side of the change.
 
 ## Drawing a waterfall
 
