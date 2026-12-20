@@ -304,7 +304,20 @@ pub fn decode_runs(runs: &[Run]) -> String {
     let Some(mut dit) = initial_dit(&marks) else {
         return String::new();
     };
-    let runs = merge_glitches(runs, dit / 3.0);
+    // The first estimate counts noise spikes as marks, which drags the dit
+    // down and with it the glitch threshold, so more spikes survive. Merge,
+    // re-estimate from what is left, and repeat until the estimate settles.
+    let mut runs = merge_glitches(runs, dit / 3.0);
+    for _ in 0..5 {
+        let marks: Vec<f64> = runs.iter().filter(|r| r.on).map(|r| r.seconds).collect();
+        let next = initial_dit(&marks).unwrap_or(dit);
+        let settled = (next - dit).abs() < 0.01 * dit;
+        dit = next;
+        runs = merge_glitches(&runs, dit / 3.0);
+        if settled {
+            break;
+        }
+    }
     let mut recent: std::collections::VecDeque<f64> = std::collections::VecDeque::with_capacity(RECENT_MARKS);
     let mut text = String::new();
     let mut symbol = String::new();
@@ -604,6 +617,27 @@ mod tests {
         }
         let cer = total / 8.0;
         assert!(cer < 0.03, "CER at -5 dB: {cer:.3}");
+    }
+
+    #[test]
+    fn noise_spikes_do_not_shrink_the_glitch_threshold() {
+        // At -7 dB the detector passes many short noise marks. Taken at face
+        // value they halve the first dit estimate, the glitch filter's cut
+        // falls with it, and the spikes it should remove survive. With the
+        // estimate refined after merging, copy stays usable here.
+        use crate::channel::add_noise;
+        use crate::measure::character_error_rate;
+        let fs = 8000.0;
+        let text = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
+        let k = Keying::default();
+        let mut total = 0.0;
+        for seed in 0..8 {
+            let mut audio = synthesize(text, fs, &k);
+            add_noise(&mut audio, fs, -7.0, 200 + seed);
+            total += character_error_rate(text, &decode(&audio, fs, k.tone_hz)).min(1.0);
+        }
+        let cer = total / 8.0;
+        assert!(cer < 0.15, "CER at -7 dB: {cer:.3}");
     }
 
     #[test]
