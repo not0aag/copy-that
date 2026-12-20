@@ -7,18 +7,12 @@ can be tested against signals whose content is known exactly.
 
 "Copy that" is what radio operators say for "received and understood".
 
-![Waterfall of a Morse call buried in noise at -5 dB, with the sent and decoded text under it](docs/images/cw-waterfall.png)
+![Waterfall of a Morse call buried in noise at -6 dB, with the sent and decoded text under it](docs/images/cw-waterfall.png)
 
-A Morse call at -5 dB SNR, the edge of what the decoder copies today. Every
-pixel is drawn by this crate: the noise, the FFT, the colour map, the font and
-the PNG encoder. The keying is plain to the eye, and the decoder still drops
-two characters, which shows how much room is left.
-
-```console
-$ copythat encode cw "CQ DE VE3XYZ K" cq.wav --wpm 22
-$ copythat decode cw cq.wav
-CQ DE VE3XYZ K
-```
+A Morse call at -6 dB SNR. Every pixel is drawn by this crate: the noise,
+the FFT, the colour map, the font and the PNG encoder. The decoder gets the
+middle of the message right and misses the first and last characters, where
+it has the least to go on; that is the next thing to fix.
 
 ## How well the Morse decoder copies
 
@@ -32,18 +26,21 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | SNR in 2500 Hz | characters wrong |
 | --- | --- |
 | -3 dB and above | 0.0% |
-| -4 dB | 0.4% |
-| -5 dB | 2.2% |
-| -6 dB | 24.9% |
-| -7 dB | 93.1% |
-| -8 dB and below | nothing usable |
+| -4 dB | 0.3% |
+| -5 dB | 0.4% |
+| -6 dB | 2.1% |
+| -7 dB | 6.2% |
+| -8 dB | 22% |
+| -9 dB | 56% |
+| -10 dB and below | nothing usable |
 
-Most of the fall between -5 and -7 dB is not noise fooling the detector but
-the speed tracker: one misread element shifts the dit estimate and the
-characters after it are read against the wrong length. Decoding the same
-detector output with the true dit length gives 6.7% at -6 dB instead of 25%.
-[docs/DESIGN.md](docs/DESIGN.md) has the measurement. A trained ear still
-copies at -10 dB or lower, so there is plenty left to win.
+Until the latest change the curve fell off a cliff at -6 dB (25% wrong). The
+cause was not noise fooling the detector: the first estimate of the dit
+length counted noise spikes as dits, came out too short, and let more
+spikes through the glitch filter that depends on it. Re-estimating after
+the filter, until the estimate settles, moved the cliff down by about 3 dB.
+[docs/DESIGN.md](docs/DESIGN.md) has the measurements. A trained ear still
+copies around -10 dB, so there is more to win.
 
 The decoder follows changes in sending speed. It keeps the last ten marks,
 splits them into dits and dahs, and takes the dit length from that. When the

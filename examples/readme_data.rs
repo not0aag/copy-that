@@ -33,11 +33,11 @@ fn save(picture: &Canvas, name: &str) {
     println!("wrote {path}");
 }
 
-/// A call heard at -5 dB, the edge of what the decoder copies cleanly: the
+/// A call heard at -6 dB, near the edge of what the decoder copies: the
 /// waterfall of the audio with the decoder's output printed under it.
 fn morse_waterfall() {
     let text = "CQ CQ DE VE3XYZ VE3XYZ K";
-    let snr = -5.0;
+    let snr = -6.0;
     let k = Keying::default();
     let mut audio = cw::synthesize(text, FS, &k);
     add_noise(&mut audio, FS, snr, 7);
