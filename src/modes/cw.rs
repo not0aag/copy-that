@@ -636,6 +636,49 @@ pub fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
 /// the tone: 200 Hz of the passband, not 100.
 pub const DEFAULT_BANDWIDTH_HZ: f64 = 100.0;
 
+/// Finds the frequency of the strongest steady tone between `low_hz` and
+/// `high_hz`, for when the operator has not said where the signal is.
+///
+/// Averages short-time spectra over the whole recording, so a keyed carrier
+/// that is on about half the time stands well above white noise even when
+/// it cannot be seen in any one frame, and refines the peak bin with a
+/// parabola through its neighbours (in dB). Returns `None` for a recording
+/// shorter than one frame.
+pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -> Option<f64> {
+    use crate::dsp::spectrogram::Spectrogram;
+    use crate::dsp::window::Window;
+    // About 2 Hz bins at 8 kHz: narrow enough to split two signals a few
+    // tens of hertz apart, and 0.5 s frames still fit a short recording.
+    let size = (sample_rate / 2.0).max(16.0) as usize;
+    let size = size.next_power_of_two() / 2;
+    let spec = Spectrogram::new(size, size / 2, Window::BlackmanHarris);
+    let frames = spec.frames(samples);
+    if frames.is_empty() {
+        return None;
+    }
+    let bin_hz = spec.bin_hz(sample_rate);
+    let lo = ((low_hz / bin_hz).ceil() as usize).max(1);
+    let hi = ((high_hz / bin_hz).floor() as usize).min(spec.bins() - 2);
+    if lo >= hi {
+        return None;
+    }
+    // Average power, not dB: a carrier keyed on half the time should count
+    // as half its power, not as the mean of its on and off levels in dB.
+    let mean: Vec<f64> = (0..spec.bins())
+        .map(|b| frames.iter().map(|f| 10f64.powf(f[b] as f64 / 10.0)).sum::<f64>() / frames.len() as f64)
+        .collect();
+    let peak = (lo..=hi).max_by(|&a, &b| mean[a].total_cmp(&mean[b]))?;
+    let db = |b: usize| 10.0 * mean[b].max(1e-30).log10();
+    let (l, c, r) = (db(peak - 1), db(peak), db(peak + 1));
+    let denom = l - 2.0 * c + r;
+    let offset = if denom.abs() > 1e-12 {
+        (0.5 * (l - r) / denom).clamp(-0.5, 0.5)
+    } else {
+        0.0
+    };
+    Some((peak as f64 + offset) * bin_hz)
+}
+
 /// Decodes Morse audio keyed on `tone_hz`.
 pub fn decode(samples: &[f32], sample_rate: f64, tone_hz: f64) -> String {
     decode_runs(&detect_keying(samples, sample_rate, tone_hz, DEFAULT_BANDWIDTH_HZ))
@@ -793,6 +836,25 @@ mod tests {
         assert_eq!(key("A<B"), key("AB"));
         assert_eq!(key("A <> B"), key("A B"));
         assert_eq!(key("<AR>"), key("+"));
+    }
+
+    #[test]
+    fn finds_the_tone_of_a_keyed_signal_in_noise() {
+        use crate::channel::on_air;
+        let fs = 8000.0;
+        for (tone, seed) in [(550.0, 1), (812.5, 2), (1234.0, 3)] {
+            let k = Keying {
+                tone_hz: tone,
+                ..Keying::default()
+            };
+            let text = "CQ CQ DE VE3XYZ K";
+            let audio = on_air(&synthesize(text, fs, &k), 0.5, fs, -6.0, seed);
+            let found = find_tone(&audio, fs, 200.0, 2500.0).unwrap();
+            assert!((found - tone).abs() < 2.0, "{tone} Hz found at {found:.1} Hz");
+            // Decoding on the found tone gives what the true tone gives.
+            assert_eq!(decode(&audio, fs, found), decode(&audio, fs, tone), "{tone} Hz");
+        }
+        assert_eq!(find_tone(&[0.0; 100], fs, 200.0, 2500.0), None);
     }
 
     #[test]
