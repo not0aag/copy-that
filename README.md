@@ -7,6 +7,16 @@ can be tested against signals whose content is known exactly.
 
 "Copy that" is what radio operators say for "received and understood".
 
+```console
+$ copythat encode cw "CQ DE VE3XYZ K" cq.wav --wpm 22 --tone 650
+$ copythat decode cw cq.wav
+CQ DE VE3XYZ K
+```
+
+The decoder finds the signal on its own: without `--tone` it takes the
+strongest steady tone between 200 and 2500 Hz in the spectrum of the whole
+recording.
+
 ![Waterfall of a Morse call buried in noise at -6 dB, with the sent and decoded text under it](docs/images/cw-waterfall.png)
 
 A Morse call at -6 dB SNR. Every pixel is drawn by this crate: the noise,

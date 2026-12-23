@@ -14,7 +14,7 @@ use copythat::picture::waterfall::{self, Levels};
 const USAGE: &str = "\
 usage:
   copythat encode cw <text> <out.wav> [--wpm N] [--farnsworth N] [--tone HZ] [--rate HZ]
-  copythat decode cw <in.wav> [--tone HZ]
+  copythat decode cw <in.wav> [--tone HZ]   (without --tone, finds the strongest tone)
   copythat waterfall <in.wav> <out.png> [--from HZ] [--to HZ] [--fft N]
 
 defaults: 20 wpm, 700 Hz tone, 8000 Hz sample rate;
@@ -62,8 +62,15 @@ fn run(args: &[String]) -> Result<(), String> {
         ["decode", "cw", input] => {
             let file = File::open(input).map_err(|e| format!("{input}: {e}"))?;
             let audio = wav::read(BufReader::new(file)).map_err(|e| format!("{input}: {e}"))?;
-            let tone: f64 = option(&options, "tone", 700.0)?;
-            let text = cw::decode(&audio.to_mono(), audio.format.sample_rate as f64, tone);
+            let samples = audio.to_mono();
+            let rate = audio.format.sample_rate as f64;
+            let tone = if options.iter().any(|(k, _)| k == "tone") {
+                option(&options, "tone", 700.0)?
+            } else {
+                cw::find_tone(&samples, rate, 200.0, 2500.0_f64.min(rate / 2.0 - 100.0))
+                    .ok_or_else(|| format!("{input}: too short to find a tone; give --tone"))?
+            };
+            let text = cw::decode(&samples, rate, tone);
             println!("{text}");
             Ok(())
         }

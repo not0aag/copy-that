@@ -77,6 +77,8 @@ jobs:
         run: |
           ./target/release/copythat encode cw "CQ DE VE3XYZ K" cq.wav --wpm 22
           test "$(./target/release/copythat decode cw cq.wav)" = "CQ DE VE3XYZ K"
+          ./target/release/copythat encode cw "TEST DE VE3XYZ" high.wav --tone 1150
+          test "$(./target/release/copythat decode cw high.wav)" = "TEST DE VE3XYZ"
           ./target/release/copythat encode cw "CQ DE VE3XYZ K" slow.wav --wpm 20 --farnsworth 8
           test "$(./target/release/copythat decode cw slow.wav)" = "CQ DE VE3XYZ K"
           ./target/release/copythat waterfall cq.wav cq.png --from 400 --to 1000
