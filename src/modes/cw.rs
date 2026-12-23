@@ -68,6 +68,32 @@ pub fn char_for(code: &str) -> Option<char> {
     TABLE.iter().find(|(_, v)| *v == code).map(|(k, _)| *k)
 }
 
+/// Procedure signals in everyday use whose code is not also a character.
+/// (AR, BT and KN share their codes with `+`, `=` and `(`, which is how the
+/// ITU table writes them.)
+const PROSIGNS: &[(&str, &str)] = &[
+    ("SK", "...-.-"),
+    ("AS", ".-..."),
+    ("KA", "-.-.-"),
+    ("VE", "...-."),
+    ("BK", "-...-.-"),
+    ("CL", "-.-..-.."),
+    ("HH", "........"),
+    ("SOS", "...---..."),
+];
+
+/// How the decoder writes a symbol: its character, a prosign in angle
+/// brackets such as `<SK>`, or `*` for a pattern that is neither.
+pub fn text_for(code: &str) -> String {
+    match char_for(code) {
+        Some(c) => c.to_string(),
+        None => PROSIGNS
+            .iter()
+            .find(|(_, v)| *v == code)
+            .map_or_else(|| "*".to_string(), |(name, _)| format!("<{name}>")),
+    }
+}
+
 /// A stretch of key-down or key-up time, in dit units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
@@ -85,14 +111,13 @@ pub struct Span {
 pub fn key(text: &str) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     let mut gap = 0;
-    for c in text.chars() {
-        if c.is_whitespace() {
+    for token in tokens(text) {
+        let Some(code) = token else {
             if !spans.is_empty() {
                 gap = 7;
             }
             continue;
-        }
-        let Some(code) = code_for(c) else { continue };
+        };
         if gap == 0 && !spans.is_empty() {
             gap = 3;
         }
@@ -112,6 +137,45 @@ pub fn key(text: &str) -> Vec<Span> {
         gap = 0;
     }
     spans
+}
+
+/// Splits text into the codes to send, one per character, with `None` for
+/// each run of whitespace. Letters between angle brackets are a prosign and
+/// run together with no gap between them: `<SK>` is S and K keyed as one
+/// symbol, `...-.-`. Characters with no code are dropped, and so are angle
+/// brackets that do not close.
+fn tokens(text: &str) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            if out.last().is_some_and(|t| t.is_some()) {
+                out.push(None);
+            }
+            continue;
+        }
+        if c == '<' {
+            let inner: String = chars.clone().take_while(|&d| d != '>').collect();
+            let closed = chars.clone().nth(inner.chars().count()) == Some('>');
+            if closed && !inner.is_empty() {
+                let code: String = inner.chars().filter_map(code_for).collect();
+                if !code.is_empty() {
+                    out.push(Some(code));
+                }
+                for _ in 0..=inner.chars().count() {
+                    chars.next();
+                }
+            }
+            continue;
+        }
+        if let Some(code) = code_for(c) {
+            out.push(Some(code.to_string()));
+        }
+    }
+    if out.last() == Some(&None) {
+        out.pop();
+    }
+    out
 }
 
 /// How a Morse signal is sent.
@@ -374,7 +438,7 @@ pub fn decode_runs(runs: &[Run]) -> String {
     let mut symbol = String::new();
     let flush = |symbol: &mut String, text: &mut String| {
         if !symbol.is_empty() {
-            text.push(char_for(symbol).unwrap_or('*'));
+            text.push_str(&text_for(symbol));
             symbol.clear();
         }
     };
@@ -400,8 +464,8 @@ pub fn decode_runs(runs: &[Run]) -> String {
 /// at 10 wpm overall), so the cut is taken from the gaps themselves: split
 /// the gaps of two dits or more into two groups on a log scale and cut
 /// between them. If they do not form two clear groups, they are all one kind:
-/// character gaps if they are long (a one-word Farnsworth message), and the
-/// standard cut otherwise.
+/// character gaps if there are several long ones (a one-word Farnsworth
+/// message), and the standard cut otherwise.
 fn word_gap_units(runs: &[Run], dits: &[f64]) -> f64 {
     let gaps: Vec<f64> = runs
         .iter()
@@ -433,7 +497,14 @@ fn word_gap_units(runs: &[Run], dits: &[f64]) -> f64 {
         (0.5 * (a + b)).exp()
     } else {
         let centre = (gaps.iter().sum::<f64>() / gaps.len() as f64).exp();
-        if centre >= 5.0 { 1.6 * centre } else { 5.0 }
+        // Three or more long gaps of one kind are the character gaps of a
+        // one-word Farnsworth message; one or two are more likely the word
+        // gaps of a short message of long symbols, such as "<SOS> <SOS>".
+        if centre >= 5.0 && gaps.len() >= 3 {
+            1.6 * centre
+        } else {
+            5.0
+        }
     }
 }
 
@@ -701,6 +772,30 @@ mod tests {
     }
 
     #[test]
+    fn prosigns_are_keyed_as_one_symbol_and_decoded_by_name() {
+        for (name, code) in PROSIGNS {
+            assert!(char_for(code).is_none(), "{name} collides with a character");
+            assert_eq!(text_for(code), format!("<{name}>"));
+        }
+        // <SK> is S and K with no character gap between them.
+        let sk = key("<SK>");
+        assert_eq!(sk.iter().filter(|s| !s.on).map(|s| s.units).max(), Some(1));
+        assert_eq!(sk.iter().filter(|s| s.on).count(), 6);
+        let fs = 8000.0;
+        let k = Keying::default();
+        let text = "TNX FER QSO 73 <SK>";
+        assert_eq!(decode(&synthesize(text, fs, &k), fs, k.tone_hz), text);
+        assert_eq!(decode(&synthesize("<SOS> <SOS>", fs, &k), fs, k.tone_hz), "<SOS> <SOS>");
+    }
+
+    #[test]
+    fn stray_angle_brackets_are_dropped() {
+        assert_eq!(key("A<B"), key("AB"));
+        assert_eq!(key("A <> B"), key("A B"));
+        assert_eq!(key("<AR>"), key("+"));
+    }
+
+    #[test]
     fn amplitude_never_exceeds_one() {
         let audio = synthesize(
             "EISH5",
@@ -777,9 +872,9 @@ mod tests {
 
     #[test]
     fn unknown_patterns_show_as_an_asterisk() {
-        // Eight dits has no meaning (it is the "error" prosign, sent to
-        // retract a word).
-        let runs = ideal_runs("EEEEEEEE", 0.06);
+        // Nine dits run together: no character or prosign has that pattern.
+        // (Eight is the "error" prosign, sent to retract a word.)
+        let runs = ideal_runs("EEEEEEEEE", 0.06);
         let joined: Vec<Run> = runs
             .into_iter()
             .map(|r| {

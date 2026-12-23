@@ -49,7 +49,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let audio = cw::synthesize(text, rate, &keying);
             let unknown: String = text
                 .chars()
-                .filter(|c| !c.is_whitespace() && cw::code_for(*c).is_none())
+                .filter(|c| !c.is_whitespace() && *c != '<' && *c != '>' && cw::code_for(*c).is_none())
                 .collect();
             if !unknown.is_empty() {
                 eprintln!("copythat: no Morse code for {unknown:?}, skipped");

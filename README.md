@@ -30,9 +30,9 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | -4 dB | 0.1% |
 | -5 dB | 0.5% |
 | -6 dB | 1.3% |
-| -7 dB | 7.1% |
-| -8 dB | 22% |
-| -9 dB | 59% |
+| -7 dB | 7.3% |
+| -8 dB | 23% |
+| -9 dB | 61% |
 | -10 dB and below | nothing usable |
 
 Until the latest change the curve fell off a cliff at -6 dB (25% wrong). The
@@ -56,6 +56,15 @@ comes from the gaps in the recording, not a fixed five dits.
 $ copythat encode cw "CQ DE VE3XYZ K" slow.wav --wpm 20 --farnsworth 8
 $ copythat decode cw slow.wav
 CQ DE VE3XYZ K
+```
+
+Prosigns, two letters sent as one symbol with no gap between them, are
+written in angle brackets both ways:
+
+```console
+$ copythat encode cw "TNX 73 <SK>" end.wav
+$ copythat decode cw end.wav
+TNX 73 <SK>
 ```
 
 ## Drawing a waterfall
