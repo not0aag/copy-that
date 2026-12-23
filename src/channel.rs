@@ -37,11 +37,34 @@ pub fn noise_sigma(signal_power: f64, snr_db: f64, sample_rate: f64, bandwidth_h
 /// block. For keyed modes (Morse, Hell) that power includes the gaps, which
 /// is how a receiver's meter would see it too.
 pub fn add_noise(samples: &mut [f32], sample_rate: f64, snr_db: f64, seed: u64) {
-    let sigma = noise_sigma(power(samples), snr_db, sample_rate, REFERENCE_BANDWIDTH_HZ);
+    let signal = power(samples);
+    add_noise_for_power(samples, signal, sample_rate, snr_db, seed);
+}
+
+/// Adds white Gaussian noise for the given SNR against a signal power the
+/// caller measured, so the buffer can hold more than the signal itself.
+pub fn add_noise_for_power(samples: &mut [f32], signal_power: f64, sample_rate: f64, snr_db: f64, seed: u64) {
+    let sigma = noise_sigma(signal_power, snr_db, sample_rate, REFERENCE_BANDWIDTH_HZ);
     let mut noise = WhiteNoise::new(seed, sigma);
     for s in samples {
         *s += noise.next_sample() as f32;
     }
+}
+
+/// Puts `signal` between `margin_s` seconds of silence on each side and adds
+/// noise for `snr_db`, measured against the signal alone.
+///
+/// A receiver is always listening before a transmission starts and after it
+/// ends, so a decoder has to cope with noise on both sides. A test buffer
+/// that starts on the first key-down skips that, and also hands the
+/// decoder's filters an unnaturally clean start.
+pub fn on_air(signal: &[f32], margin_s: f64, sample_rate: f64, snr_db: f64, seed: u64) -> Vec<f32> {
+    let margin = (margin_s * sample_rate).round() as usize;
+    let mut out = vec![0.0; margin];
+    out.extend_from_slice(signal);
+    out.resize(out.len() + margin, 0.0);
+    add_noise_for_power(&mut out, power(signal), sample_rate, snr_db, seed);
+    out
 }
 
 #[cfg(test)]
@@ -75,5 +98,25 @@ mod tests {
         add_noise(&mut a, 8000.0, 3.0, 9);
         add_noise(&mut b, 8000.0, 3.0, 9);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn on_air_measures_snr_on_the_signal_not_the_margins() {
+        let fs = 8000.0;
+        let mut osc = Oscillator::new(fs, 700.0);
+        let tone: Vec<f32> = (0..16_000).map(|_| 0.5 * osc.next_sample()).collect();
+        let padded = on_air(&tone, 1.0, fs, 0.0, 4);
+        assert_eq!(padded.len(), 16_000 + 2 * 8000);
+        // The margins hold noise only; its power is set by the tone's, so a
+        // 0 dB in 2500 Hz figure means 1.6x the tone's power over 4 kHz.
+        let noise_only = power(&padded[..8000]);
+        assert!((noise_only / power(&tone) - 1.6).abs() < 0.1, "{noise_only}");
+        // Padding with silence and calling add_noise would have diluted the
+        // signal power by half and added 3 dB less noise.
+        let mut diluted = vec![0.0f32; 8000];
+        diluted.extend(&tone);
+        diluted.extend(vec![0.0f32; 8000]);
+        add_noise(&mut diluted, fs, 0.0, 4);
+        assert!(power(&diluted[..8000]) < 0.6 * noise_only);
     }
 }
