@@ -165,12 +165,14 @@ between the ideal lengths (1 and 3).
 The cut between character and word gaps cannot be fixed, because Farnsworth
 spacing stretches both: with 20 wpm characters at 10 wpm overall a
 character gap is 11 dits and a word gap 25. Word gaps are 7/3 of character
-gaps in either spacing, so the decoder splits all gaps of 2 dits or more
-into two groups by two-means on a log scale and cuts halfway between them
-(on that scale), which lands near 4.6 dits for standard spacing. If the two
-groups are less than 1.6 times apart, the gaps are all one kind: character
-gaps when they average 5 dits or more (a one-word Farnsworth message), and
-otherwise the standard cut at 5 dits. Before
+gaps in either spacing, and most gaps of 2 dits or more are character gaps,
+because words have several letters. So the decoder takes the median of
+those gaps as a character gap and cuts at $\sqrt{7/3} \approx 1.53$ times it,
+halfway between the two on a log scale: 4.6 dits for standard spacing. A
+median ignores the long silences between overs. (A first version split the
+gaps into two groups by two-means; one three-second pause became a group of
+its own, and every word gap was read as a character gap.) With fewer than
+three gaps the standard cut at 5 dits is used. Before
 any of this, runs shorter than a third of a dit are merged into their
 neighbours, which removes most single-frame noise spikes and dropouts. The
 first dit estimate counts every detected mark, spikes included, so the

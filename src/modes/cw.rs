@@ -459,53 +459,29 @@ pub fn decode_runs(runs: &[Run]) -> String {
 
 /// Where character gaps end and word gaps begin, in dits.
 ///
-/// Standard spacing puts the two at 3 and 7 dits and the cut at 5 would do.
+/// Standard spacing puts the two at 3 and 7 dits and a cut at 5 would do.
 /// Farnsworth spacing stretches both (to 11 and 25 dits for 20 wpm characters
-/// at 10 wpm overall), so the cut is taken from the gaps themselves: split
-/// the gaps of two dits or more into two groups on a log scale and cut
-/// between them. If they do not form two clear groups, they are all one kind:
-/// character gaps if there are several long ones (a one-word Farnsworth
-/// message), and the standard cut otherwise.
+/// at 10 wpm overall), so the cut comes from the gaps themselves. Most gaps
+/// of two dits or more are character gaps (words have several letters), so
+/// their median is a character gap; word gaps are 7/3 as long in either
+/// spacing, and the cut sits halfway between on a log scale, at
+/// sqrt(7/3) = 1.53 times the median. Long silences, such as the pause
+/// after one station stops and another is still sending, are outliers that
+/// a median ignores. With fewer than three gaps there is too little to go
+/// on, and the standard cut is used.
 fn word_gap_units(runs: &[Run], dits: &[f64]) -> f64 {
-    let gaps: Vec<f64> = runs
+    let mut gaps: Vec<f64> = runs
         .iter()
         .zip(dits)
         .filter(|(r, _)| !r.on)
         .map(|(r, d)| r.seconds / d)
         .filter(|&u| u >= 2.0)
-        .map(f64::ln)
         .collect();
-    let (Some(lo), Some(hi)) = (
-        gaps.iter().copied().reduce(f64::min),
-        gaps.iter().copied().reduce(f64::max),
-    ) else {
+    if gaps.len() < 3 {
         return 5.0;
-    };
-    let (mut a, mut b) = (lo, hi);
-    for _ in 0..20 {
-        let split = 0.5 * (a + b);
-        let (short, long): (Vec<f64>, Vec<f64>) = gaps.iter().partition(|&&g| g < split);
-        if short.is_empty() || long.is_empty() {
-            break;
-        }
-        a = short.iter().sum::<f64>() / short.len() as f64;
-        b = long.iter().sum::<f64>() / long.len() as f64;
     }
-    // Word gaps are 7/3 of character gaps in both spacings; anything under
-    // 1.6 apart is one group spread by noise.
-    if b - a >= 1.6f64.ln() {
-        (0.5 * (a + b)).exp()
-    } else {
-        let centre = (gaps.iter().sum::<f64>() / gaps.len() as f64).exp();
-        // Three or more long gaps of one kind are the character gaps of a
-        // one-word Farnsworth message; one or two are more likely the word
-        // gaps of a short message of long symbols, such as "<SOS> <SOS>".
-        if centre >= 5.0 && gaps.len() >= 3 {
-            1.6 * centre
-        } else {
-            5.0
-        }
-    }
+    gaps.sort_by(f64::total_cmp);
+    (7.0f64 / 3.0).sqrt() * gaps[gaps.len() / 2]
 }
 
 /// Runs the speed tracker over `runs` in the order given and returns, for
@@ -855,6 +831,18 @@ mod tests {
             assert_eq!(decode(&audio, fs, found), decode(&audio, fs, tone), "{tone} Hz");
         }
         assert_eq!(find_tone(&[0.0; 100], fs, 200.0, 2500.0), None);
+    }
+
+    #[test]
+    fn a_long_silence_does_not_turn_word_gaps_into_character_gaps() {
+        // Two overs with three seconds of nothing between them, as when the
+        // other station is too weak to hear.
+        let fs = 8000.0;
+        let k = Keying::default();
+        let mut audio = synthesize("TEST K1ABC", fs, &k);
+        audio.extend(std::iter::repeat_n(0.0, 3 * fs as usize));
+        audio.extend(synthesize("TEST", fs, &k));
+        assert_eq!(decode(&audio, fs, k.tone_hz), "TEST K1ABC TEST");
     }
 
     #[test]
