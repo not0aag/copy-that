@@ -126,6 +126,12 @@ pub struct Keying {
     /// complain about); 5 ms raised-cosine edges are what most transmitters
     /// use.
     pub rise_s: f64,
+    /// Farnsworth spacing: characters keep the speed set by `wpm`, and the
+    /// gaps between characters and words stretch so the whole message comes
+    /// out at this slower overall speed. Learners are taught this way so
+    /// that each letter keeps the sound it will have at full speed. `None`,
+    /// or a value not below `wpm`, means standard spacing.
+    pub farnsworth_wpm: Option<f64>,
 }
 
 impl Default for Keying {
@@ -134,6 +140,7 @@ impl Default for Keying {
             wpm: 20.0,
             tone_hz: 700.0,
             rise_s: 0.005,
+            farnsworth_wpm: None,
         }
     }
 }
@@ -142,6 +149,25 @@ impl Keying {
     /// Length of one dit in seconds.
     pub fn dit_s(&self) -> f64 {
         1.2 / self.wpm
+    }
+
+    /// Length in seconds of a gap of `units` dits as sent: unchanged inside a
+    /// character, stretched between characters (3) and words (7) when
+    /// Farnsworth spacing is on.
+    ///
+    /// The stretch is the ARRL's: "PARIS " is 31 dits of characters and
+    /// element gaps plus 19 dits of character and word gaps, so to send it in
+    /// 60/s seconds at character speed c the 19 gap dits share
+    /// (60c - 37.2s) / (sc) seconds.
+    pub fn gap_s(&self, units: u32) -> f64 {
+        match self.farnsworth_wpm {
+            Some(s) if s < self.wpm && (units == 3 || units == 7) => {
+                let c = self.wpm;
+                let spread = (60.0 * c - 37.2 * s) / (s * c);
+                units as f64 * spread / 19.0
+            }
+            _ => units as f64 * self.dit_s(),
+        }
     }
 }
 
@@ -154,7 +180,12 @@ pub fn synthesize(text: &str, sample_rate: f64, keying: &Keying) -> Vec<f32> {
     let mut gate: Vec<bool> = Vec::new();
     let mut t = 0.0;
     for span in key(text) {
-        let end = t + span.units as f64 * dit;
+        let len = if span.on {
+            span.units as f64 * dit
+        } else {
+            keying.gap_s(span.units) * sample_rate
+        };
+        let end = t + len;
         let n = end.round() as usize - t.round() as usize;
         gate.extend(std::iter::repeat_n(span.on, n));
         t = end;
@@ -558,6 +589,36 @@ mod tests {
         // Further out the shaped edges fall off much faster than hard ones.
         let far_db = 10.0 * (band(&hard, 1400.0) / band(&soft, 1400.0)).log10();
         assert!(far_db > 30.0, "only {far_db:.1} dB less splatter 700 Hz out");
+    }
+
+    #[test]
+    fn farnsworth_spacing_sends_paris_at_the_overall_speed() {
+        // Characters at 20 wpm, gaps stretched for 10 wpm overall: each
+        // "PARIS " takes 60 / 10 = 6 s, of which 1.86 s is the characters.
+        let fs = 8000.0;
+        let k = Keying {
+            farnsworth_wpm: Some(10.0),
+            ..Keying::default()
+        };
+        assert!((31.0 * k.dit_s() + 4.0 * k.gap_s(3) + k.gap_s(7) - 6.0).abs() < 1e-9);
+        assert_eq!(k.gap_s(1), k.dit_s());
+        // Two words, no trailing word gap, plus room for the last fall.
+        let audio = synthesize("PARIS PARIS", fs, &k);
+        let expect = 2.0 * 6.0 - k.gap_s(7) + 0.005;
+        assert!(
+            (audio.len() as f64 / fs - expect).abs() < 0.001,
+            "{} s",
+            audio.len() as f64 / fs
+        );
+        // A Farnsworth speed at or above the character speed changes nothing.
+        let same = Keying {
+            farnsworth_wpm: Some(25.0),
+            ..Keying::default()
+        };
+        assert_eq!(
+            synthesize("PARIS", fs, &same),
+            synthesize("PARIS", fs, &Keying::default())
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use copythat::picture::waterfall::{self, Levels};
 
 const USAGE: &str = "\
 usage:
-  copythat encode cw <text> <out.wav> [--wpm N] [--tone HZ] [--rate HZ]
+  copythat encode cw <text> <out.wav> [--wpm N] [--farnsworth N] [--tone HZ] [--rate HZ]
   copythat decode cw <in.wav> [--tone HZ]
   copythat waterfall <in.wav> <out.png> [--from HZ] [--to HZ] [--fft N]
 
@@ -38,6 +38,11 @@ fn run(args: &[String]) -> Result<(), String> {
             let keying = cw::Keying {
                 wpm: option(&options, "wpm", 20.0)?,
                 tone_hz: option(&options, "tone", 700.0)?,
+                farnsworth_wpm: if options.iter().any(|(k, _)| k == "farnsworth") {
+                    Some(option(&options, "farnsworth", 0.0)?)
+                } else {
+                    None
+                },
                 ..cw::Keying::default()
             };
             let rate: f64 = option(&options, "rate", 8000.0)?;
