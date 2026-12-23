@@ -10,28 +10,30 @@ can be tested against signals whose content is known exactly.
 ![Waterfall of a Morse call buried in noise at -6 dB, with the sent and decoded text under it](docs/images/cw-waterfall.png)
 
 A Morse call at -6 dB SNR. Every pixel is drawn by this crate: the noise,
-the FFT, the colour map, the font and the PNG encoder. The decoder gets the
-middle of the message right and misses the first and last characters. At
-the edges the detector's levels have the least history to go on; that is
-the next thing to fix.
+the FFT, the colour map, the font and the PNG encoder. The call sits inside
+half a second of noise on each side, as a receiver hears it. The decoder
+gets all of it right except the first C, which noise splits into two
+characters.
 
 ## How well the Morse decoder copies
 
 ![Character error rate against SNR for Morse at 20 wpm](docs/images/cw-error-rate.png)
 
-Measured by encoding a 50-character exchange at 20 wpm, adding white noise,
-decoding, and counting the edits needed to get the original back, averaged
+Measured by encoding a 50-character exchange at 20 wpm, placing it inside
+half a second of silence on each side, adding white noise (its level set
+against the signal, not the padding), decoding, and counting the edits needed to get the original back, averaged
 over 20 noise seeds. SNR is quoted in a 2500 Hz bandwidth, the convention
 WSJT-X and fldigi use, so these figures line up with what their meters show.
 
 | SNR in 2500 Hz | characters wrong |
 | --- | --- |
-| -4 dB and above | 0.0% |
+| -3 dB and above | 0.0% |
+| -4 dB | 0.1% |
 | -5 dB | 0.4% |
-| -6 dB | 1.9% |
-| -7 dB | 5.9% |
+| -6 dB | 1.3% |
+| -7 dB | 7.6% |
 | -8 dB | 22% |
-| -9 dB | 55% |
+| -9 dB | 59% |
 | -10 dB and below | nothing usable |
 
 Until the latest change the curve fell off a cliff at -6 dB (25% wrong). The

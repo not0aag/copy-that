@@ -658,30 +658,28 @@ mod tests {
 
     #[test]
     fn round_trip_through_noise() {
-        use crate::channel::add_noise;
+        use crate::channel::on_air;
         let fs = 8000.0;
         let text = "CQ CQ DE VE3XYZ VE3XYZ K";
         let k = Keying::default();
         // SNR in 2500 Hz; the detector keeps 200 Hz of it, so it sees about
         // 11 dB more.
         for (seed, snr) in [(1, 10.0), (2, 3.0), (3, 0.0)] {
-            let mut audio = synthesize(text, fs, &k);
-            add_noise(&mut audio, fs, snr, seed);
+            let audio = on_air(&synthesize(text, fs, &k), 0.5, fs, snr, seed);
             assert_eq!(decode(&audio, fs, k.tone_hz), text, "SNR {snr} dB");
         }
     }
 
     #[test]
     fn error_rate_stays_low_down_to_minus_five_db() {
-        use crate::channel::add_noise;
+        use crate::channel::on_air;
         use crate::measure::character_error_rate;
         let fs = 8000.0;
         let text = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
         let k = Keying::default();
         let mut total = 0.0;
         for seed in 0..8 {
-            let mut audio = synthesize(text, fs, &k);
-            add_noise(&mut audio, fs, -5.0, 100 + seed);
+            let audio = on_air(&synthesize(text, fs, &k), 0.5, fs, -5.0, 100 + seed);
             total += character_error_rate(text, &decode(&audio, fs, k.tone_hz));
         }
         let cer = total / 8.0;
@@ -694,15 +692,14 @@ mod tests {
         // value they halve the first dit estimate, the glitch filter's cut
         // falls with it, and the spikes it should remove survive. With the
         // estimate refined after merging, copy stays usable here.
-        use crate::channel::add_noise;
+        use crate::channel::on_air;
         use crate::measure::character_error_rate;
         let fs = 8000.0;
         let text = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
         let k = Keying::default();
         let mut total = 0.0;
         for seed in 0..8 {
-            let mut audio = synthesize(text, fs, &k);
-            add_noise(&mut audio, fs, -7.0, 200 + seed);
+            let audio = on_air(&synthesize(text, fs, &k), 0.5, fs, -7.0, 200 + seed);
             total += character_error_rate(text, &decode(&audio, fs, k.tone_hz)).min(1.0);
         }
         let cer = total / 8.0;

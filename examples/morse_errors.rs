@@ -12,7 +12,8 @@
 //! - long/short: one detected mark, but its length puts it on the wrong side
 //!   of the dit/dah cut at two dits (measured with the true dit length, so
 //!   the decoder's speed tracking is not part of this count)
-//! - false: a detected mark where nothing was sent
+//! - false: a detected mark where nothing was sent, including in the half
+//!   second of noise before and after the message
 //! - gap: two consecutive sent marks each found once, but the silence between
 //!   them lands in the wrong class (element, character or word gap)
 //!
@@ -25,12 +26,14 @@
 //! speed tracking, and with the dit length fixed at the true value. The gap
 //! between them is what the speed tracker costs.
 
-use copythat::channel::add_noise;
+use copythat::channel::on_air;
 use copythat::measure::character_error_rate;
 use copythat::modes::cw::{self, DEFAULT_BANDWIDTH_HZ, Keying, Run};
 
 const FS: f64 = 8000.0;
 const SEEDS: u64 = 20;
+/// Noise before and after the message, as a receiver hears it.
+const MARGIN_S: f64 = 0.5;
 const EXCHANGE: &str = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
 
 /// (start, end) in seconds of every key-down stretch.
@@ -98,7 +101,10 @@ struct Tally {
 fn main() {
     let k = Keying::default();
     let dit = k.dit_s();
-    let sent = intervals(cw::key(EXCHANGE).iter().map(|s| (s.on, s.units as f64 * dit)));
+    let sent: Vec<(f64, f64)> = intervals(cw::key(EXCHANGE).iter().map(|s| (s.on, s.units as f64 * dit)))
+        .into_iter()
+        .map(|(a, b)| (a + MARGIN_S, b + MARGIN_S))
+        .collect();
     let clean = cw::synthesize(EXCHANGE, FS, &k);
 
     println!("per 100 sent marks, {SEEDS} seeds, Morse at 20 wpm");
@@ -107,8 +113,7 @@ fn main() {
     for snr in [-3.0, -4.0, -5.0, -6.0, -7.0, -8.0] {
         let mut t = Tally::default();
         for seed in 0..SEEDS {
-            let mut audio = clean.clone();
-            add_noise(&mut audio, FS, snr, 1000 + seed);
+            let audio = on_air(&clean, MARGIN_S, FS, snr, 1000 + seed);
             let runs = cw::detect_keying(&audio, FS, k.tone_hz, DEFAULT_BANDWIDTH_HZ);
             t.cer_tracked += character_error_rate(EXCHANGE, &cw::decode_runs(&runs)).min(1.0);
             t.cer_true_dit += character_error_rate(EXCHANGE, &decode_with_dit(&runs, dit)).min(1.0);

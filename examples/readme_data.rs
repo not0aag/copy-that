@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 
-use copythat::channel::add_noise;
+use copythat::channel::on_air;
 use copythat::dsp::spectrogram::Spectrogram;
 use copythat::dsp::window::Window;
 use copythat::measure::character_error_rate;
@@ -24,6 +24,8 @@ use copythat::picture::waterfall::{self, Levels};
 
 const FS: f64 = 8000.0;
 const SEEDS: u64 = 20;
+/// Noise before and after each message, as a receiver hears it.
+const MARGIN_S: f64 = 0.5;
 const EXCHANGE: &str = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
 
 fn save(picture: &Canvas, name: &str) {
@@ -39,8 +41,7 @@ fn morse_waterfall() {
     let text = "CQ CQ DE VE3XYZ VE3XYZ K";
     let snr = -6.0;
     let k = Keying::default();
-    let mut audio = cw::synthesize(text, FS, &k);
-    add_noise(&mut audio, FS, snr, 7);
+    let audio = on_air(&cw::synthesize(text, FS, &k), MARGIN_S, FS, snr, 7);
     let decoded = cw::decode(&audio, FS, k.tone_hz);
     println!("\nwaterfall at {snr} dB: sent {text:?}, decoded {decoded:?}");
 
@@ -122,8 +123,7 @@ fn morse_cer(snr_db: f64) -> f64 {
     let clean = cw::synthesize(EXCHANGE, FS, &k);
     let total: f64 = (0..SEEDS)
         .map(|seed| {
-            let mut audio = clean.clone();
-            add_noise(&mut audio, FS, snr_db, 1000 + seed);
+            let audio = on_air(&clean, MARGIN_S, FS, snr_db, 1000 + seed);
             character_error_rate(EXCHANGE, &cw::decode(&audio, FS, k.tone_hz)).min(1.0)
         })
         .sum();
