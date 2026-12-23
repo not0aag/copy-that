@@ -23,6 +23,10 @@ narrower than 2500 Hz. The Morse detector keeps 200 Hz of the passband (see
 below), so it sees $10\log_{10}(2500/200) \approx 11$ dB more SNR than the
 quoted figure.
 
+**Test signals.** Every noisy test signal sits inside half a second of noise
+on each side, as a receiver hears it, with the noise level set against the
+signal alone.
+
 **Error rate.** Character error rate is the Levenshtein distance between sent
 and decoded text divided by the length of the sent text. It can exceed 1 when
 the decoder invents characters; the README caps each message at 1, because
@@ -198,10 +202,20 @@ actually produces, which noise and the filter's rise time stretch a little.
 Tracking the speed in both directions (previous section) brought -6 dB to
 1.9% and -7 dB to 5.9%.
 
-What is left: at -6 dB half of the remaining edits (11 of 22 over 20 seeds)
-fall in the first and last words, which are only a quarter of the text.
-That is where the threshold levels and the speed window have the least
-history. After that come the detector improvements (integrating over a dit
+Until then every measurement started the audio on the first key-down. A
+receiver never hears that: it is listening before the transmission and
+after it. The tests now put half a second of noise on each side, with the
+noise level still set against the signal alone (`channel::on_air`). That
+moved -6 dB to 1.3%, because the detector's filters no longer start
+exactly on a mark, and -7 dB to 7.6%, because noise in the margins can now
+come out as characters.
+
+What is left: about half of the remaining edits fall in the first and last
+words, which are a quarter of the text (7 of about 14 at -6 dB, 35 of about
+79 at -7 dB, 20 seeds). That is where the threshold levels and the speed
+trackers have the least history, and at -7 dB also where noise before the
+message gets decoded. Next come a squelch that ignores stretches with no
+keying in them, then the detector improvements (integrating over a dit
 instead of a fixed filter, a locally tracked threshold, soft decisions),
 measured the same way.
 
