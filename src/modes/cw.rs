@@ -288,13 +288,23 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
     if mags.is_empty() {
         return runs;
     }
-    // Start from percentiles, not the extremes: a single noise spike would
-    // otherwise set the tone level far too high and the first characters
-    // would be lost while it decays.
+    // Start from the means of the two groups of frames (two-means, seeded at
+    // the 10th and 90th percentiles), not the extremes: a single noise spike
+    // would set the tone level far too high and the first characters would
+    // be lost while it decays. The 90th percentile alone also sits above the
+    // typical mark, so at low SNR the first dit after a quiet stretch could
+    // fail to reach the threshold.
     let mut sorted = mags.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
-    let mut low = sorted[sorted.len() / 10];
-    let mut high = sorted[sorted.len() * 9 / 10];
+    let (mut low, mut high) = (sorted[sorted.len() / 10], sorted[sorted.len() * 9 / 10]);
+    for _ in 0..10 {
+        let split = sorted.partition_point(|&m| m < 0.5 * (low + high));
+        if split == 0 || split == sorted.len() {
+            break;
+        }
+        low = sorted[..split].iter().sum::<f64>() / split as f64;
+        high = sorted[split..].iter().sum::<f64>() / (sorted.len() - split) as f64;
+    }
     let mut on = false;
     for &m in mags {
         let mid = 0.5 * (high + low);

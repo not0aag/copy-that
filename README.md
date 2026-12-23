@@ -11,9 +11,8 @@ can be tested against signals whose content is known exactly.
 
 A Morse call at -6 dB SNR. Every pixel is drawn by this crate: the noise,
 the FFT, the colour map, the font and the PNG encoder. The call sits inside
-half a second of noise on each side, as a receiver hears it. The decoder
-gets all of it right except the first C, which noise splits into two
-characters.
+half a second of noise on each side, as a receiver hears it, and the
+decoder copies every character.
 
 ## How well the Morse decoder copies
 
@@ -29,9 +28,9 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | --- | --- |
 | -3 dB and above | 0.0% |
 | -4 dB | 0.1% |
-| -5 dB | 0.4% |
+| -5 dB | 0.5% |
 | -6 dB | 1.3% |
-| -7 dB | 7.6% |
+| -7 dB | 7.1% |
 | -8 dB | 22% |
 | -9 dB | 59% |
 | -10 dB and below | nothing usable |
