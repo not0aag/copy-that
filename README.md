@@ -48,7 +48,16 @@ The decoder follows changes in sending speed. It estimates the dit length
 from the last ten marks, once reading forwards through the message and once
 backwards, and reads each element with whichever estimate has already
 settled there. A sender who doubles or halves their speed mid-message loses
-no characters on either side of the change.
+no characters on either side of the change. Farnsworth spacing, where
+characters go at full speed and the gaps between them are stretched (how
+most people learn), decodes too: the cut between character and word gaps
+comes from the gaps in the recording, not a fixed five dits.
+
+```console
+$ copythat encode cw "CQ DE VE3XYZ K" slow.wav --wpm 20 --farnsworth 8
+$ copythat decode cw slow.wav
+CQ DE VE3XYZ K
+```
 
 ## Drawing a waterfall
 

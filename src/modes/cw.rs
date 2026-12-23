@@ -358,6 +358,7 @@ pub fn decode_runs(runs: &[Run]) -> String {
     let mut backward = track(runs.iter().rev(), dit);
     backward.reverse();
     let chosen = combine(runs, &forward, &backward);
+    let word_gap = word_gap_units(runs, &chosen);
 
     let mut text = String::new();
     let mut symbol = String::new();
@@ -371,7 +372,7 @@ pub fn decode_runs(runs: &[Run]) -> String {
         let units = r.seconds / dit;
         if r.on {
             symbol.push(if units < 2.0 { '.' } else { '-' });
-        } else if units >= 5.0 {
+        } else if units >= word_gap {
             flush(&mut symbol, &mut text);
             text.push(' ');
         } else if units >= 2.0 {
@@ -380,6 +381,50 @@ pub fn decode_runs(runs: &[Run]) -> String {
     }
     flush(&mut symbol, &mut text);
     text.trim_end().to_string()
+}
+
+/// Where character gaps end and word gaps begin, in dits.
+///
+/// Standard spacing puts the two at 3 and 7 dits and the cut at 5 would do.
+/// Farnsworth spacing stretches both (to 11 and 25 dits for 20 wpm characters
+/// at 10 wpm overall), so the cut is taken from the gaps themselves: split
+/// the gaps of two dits or more into two groups on a log scale and cut
+/// between them. If they do not form two clear groups, they are all one kind:
+/// character gaps if they are long (a one-word Farnsworth message), and the
+/// standard cut otherwise.
+fn word_gap_units(runs: &[Run], dits: &[f64]) -> f64 {
+    let gaps: Vec<f64> = runs
+        .iter()
+        .zip(dits)
+        .filter(|(r, _)| !r.on)
+        .map(|(r, d)| r.seconds / d)
+        .filter(|&u| u >= 2.0)
+        .map(f64::ln)
+        .collect();
+    let (Some(lo), Some(hi)) = (
+        gaps.iter().copied().reduce(f64::min),
+        gaps.iter().copied().reduce(f64::max),
+    ) else {
+        return 5.0;
+    };
+    let (mut a, mut b) = (lo, hi);
+    for _ in 0..20 {
+        let split = 0.5 * (a + b);
+        let (short, long): (Vec<f64>, Vec<f64>) = gaps.iter().partition(|&&g| g < split);
+        if short.is_empty() || long.is_empty() {
+            break;
+        }
+        a = short.iter().sum::<f64>() / short.len() as f64;
+        b = long.iter().sum::<f64>() / long.len() as f64;
+    }
+    // Word gaps are 7/3 of character gaps in both spacings; anything under
+    // 1.6 apart is one group spread by noise.
+    if b - a >= 1.6f64.ln() {
+        (0.5 * (a + b)).exp()
+    } else {
+        let centre = (gaps.iter().sum::<f64>() / gaps.len() as f64).exp();
+        if centre >= 5.0 { 1.6 * centre } else { 5.0 }
+    }
 }
 
 /// Runs the speed tracker over `runs` in the order given and returns, for
@@ -619,6 +664,30 @@ mod tests {
             synthesize("PARIS", fs, &same),
             synthesize("PARIS", fs, &Keying::default())
         );
+    }
+
+    #[test]
+    fn decodes_farnsworth_spacing() {
+        let fs = 8000.0;
+        for (chars, overall) in [(20.0, 10.0), (18.0, 5.0), (25.0, 15.0)] {
+            let k = Keying {
+                wpm: chars,
+                farnsworth_wpm: Some(overall),
+                ..Keying::default()
+            };
+            let text = "CQ CQ DE VE3XYZ K";
+            assert_eq!(
+                decode(&synthesize(text, fs, &k), fs, k.tone_hz),
+                text,
+                "{chars}/{overall} wpm"
+            );
+            // One word: every gap is a character gap, however long.
+            assert_eq!(
+                decode(&synthesize("VE3XYZ", fs, &k), fs, k.tone_hz),
+                "VE3XYZ",
+                "{chars}/{overall} wpm"
+            );
+        }
     }
 
     #[test]
