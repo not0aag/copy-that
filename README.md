@@ -39,9 +39,9 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | -8 dB and above | 0.0% |
 | -9 dB | 0.6% |
 | -10 dB | 2.2% |
-| -11 dB | 7.2% |
-| -12 dB | 25% |
-| -13 dB | 80% |
+| -11 dB | 7.4% |
+| -12 dB | 24% |
+| -13 dB | 79% |
 | -14 dB and below | nothing usable |
 
 Three changes moved this curve down by about 8 dB in all. The first
@@ -67,6 +67,12 @@ $ copythat encode cw "CQ DE VE3XYZ K" slow.wav --wpm 20 --farnsworth 8
 $ copythat decode cw slow.wav
 CQ DE VE3XYZ K
 ```
+
+A transmitter that drifts as it warms up is followed too. The decoder
+tracks the tone through the recording and its mixer slides along with it,
+so the narrow filter stays on the signal: a 2 Hz/s drift, 60 Hz over a
+30-second message, still copies with 2% of characters wrong at -6 dB,
+where a fixed filter got 89% wrong.
 
 Prosigns, two letters sent as one symbol with no gap between them, are
 written in angle brackets both ways:

@@ -332,6 +332,18 @@ const FRAME_S: f64 = 0.001;
 /// times it. A narrower bandwidth rejects more noise and more of the
 /// neighbouring signals but blurs fast keying.
 pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_hz: f64) -> Vec<Run> {
+    detect_keying_along(samples, sample_rate, &[(0.0, tone_hz)], bandwidth_hz)
+}
+
+/// [`detect_keying`] for a tone that moves: `track` gives the tone at
+/// points in time, as (seconds, hertz) in time order, such as
+/// [`track_tone`] returns. The mixer follows straight lines between the
+/// points and holds the end values beyond them.
+///
+/// # Panics
+///
+/// If `track` is empty.
+pub fn detect_keying_along(samples: &[f32], sample_rate: f64, track: &[(f64, f64)], bandwidth_hz: f64) -> Vec<Run> {
     use crate::dsp::fir::{Fir, kaiser_lowpass};
     use crate::dsp::oscillator::Oscillator;
 
@@ -343,7 +355,9 @@ pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_
     let frame_s = step as f64 / sample_rate;
     let anti_alias = kaiser_lowpass(sample_rate, 2.0 * bandwidth_hz, 0.45 * slow_rate, 60.0);
     let narrow = kaiser_lowpass(slow_rate, 0.5 * bandwidth_hz, 1.5 * bandwidth_hz, 60.0);
-    let mut lo = Oscillator::new(sample_rate, tone_hz);
+    assert!(!track.is_empty(), "a tone track needs at least one point");
+    let mut lo = Oscillator::new(sample_rate, track[0].1);
+    let mut segment = 0;
     let (mut ai, mut aq) = (Fir::new(anti_alias.clone()), Fir::new(anti_alias));
     let (mut ni, mut nq) = (Fir::new(narrow.clone()), Fir::new(narrow));
     // Total delay, in output frames, rounded to the nearest frame.
@@ -353,6 +367,15 @@ pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_
     let mut mags = Vec::with_capacity(samples.len() / step + 1);
     let mut produced = 0;
     for (n, &x) in samples.iter().chain(std::iter::repeat_n(&0.0, flush)).enumerate() {
+        if track.len() > 1 {
+            let t = n as f64 / sample_rate;
+            while segment + 2 < track.len() && track[segment + 1].0 <= t {
+                segment += 1;
+            }
+            let ((t0, f0), (t1, f1)) = (track[segment], track[segment + 1]);
+            let along = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            lo.set_frequency(f0 + along * (f1 - f0));
+        }
         let (c, s) = lo.next_iq();
         ai.push(x as f64 * c);
         aq.push(-(x as f64) * s);
@@ -778,17 +801,25 @@ pub const MATCHED_BANDWIDTH_DITS: f64 = 0.65;
 /// [`MATCHED_BANDWIDTH_DITS`] / dit. The narrower filter of a slow sender
 /// lets in much less noise. When the speed changes within the recording,
 /// the filter is matched to the fastest part, so no part of it is blurred.
-/// With no marks found, returns the first pass's runs.
+/// Both passes follow the tone with [`track_tone`], so a drifting
+/// transmitter stays inside the narrow filter. With no marks found,
+/// returns the first pass's runs.
 pub fn detect_matched(samples: &[f32], sample_rate: f64, tone_hz: f64) -> Vec<Run> {
-    let first = detect_keying(samples, sample_rate, tone_hz, DEFAULT_BANDWIDTH_HZ);
+    let track = track_tone(samples, sample_rate, tone_hz, DRIFT_SPAN_HZ);
+    let first = detect_keying_along(samples, sample_rate, &track, DEFAULT_BANDWIDTH_HZ);
     match fastest_dit(&first) {
         Some(dit) => {
             let bandwidth = (MATCHED_BANDWIDTH_DITS / dit).clamp(5.0, 120.0);
-            detect_keying(samples, sample_rate, tone_hz, bandwidth)
+            detect_keying_along(samples, sample_rate, &track, bandwidth)
         }
         None => first,
     }
 }
+
+/// How far from `tone_hz`, per second of recording, [`detect_matched`] lets
+/// the tone wander: each two-second window of [`track_tone`] is searched
+/// this far either side of the last.
+pub const DRIFT_SPAN_HZ: f64 = 30.0;
 
 /// Decodes Morse audio keyed on `tone_hz`: [`detect_matched`], then
 /// [`decode_runs`].
@@ -1062,6 +1093,21 @@ mod tests {
             let truth = 700.0 + 2.0 * (t - 0.5);
             assert!((hz - truth).abs() < 3.0, "at {t:.1} s: {hz:.1} Hz, sent {truth:.1}");
         }
+    }
+
+    #[test]
+    fn decodes_a_transmitter_that_drifts_out_of_a_fixed_filter() {
+        use crate::channel::on_air;
+        let fs = 8000.0;
+        let k = Keying {
+            drift_hz_per_s: 2.0,
+            ..Keying::default()
+        };
+        let text = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
+        // Over the message the tone moves 60 Hz, far outside the 11 Hz
+        // matched filter at the starting tone.
+        let audio = on_air(&synthesize(text, fs, &k), 0.5, fs, -3.0, 13);
+        assert_eq!(decode(&audio, fs, 700.0), text);
     }
 
     #[test]
