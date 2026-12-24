@@ -4,7 +4,8 @@
 //! cargo run --release --example morse_errors
 //! ```
 //!
-//! Lines the detector's on/off runs up against the keying that was sent and
+//! Lines the detector's on/off runs (both passes, as `cw::decode` uses
+//! them) up against the keying that was sent and
 //! counts, per 100 sent marks, how each one went wrong:
 //!
 //! - missed: no detected mark overlaps it
@@ -28,7 +29,7 @@
 
 use copythat::channel::on_air;
 use copythat::measure::character_error_rate;
-use copythat::modes::cw::{self, DEFAULT_BANDWIDTH_HZ, Keying, Run};
+use copythat::modes::cw::{self, Keying, Run};
 
 const FS: f64 = 8000.0;
 const SEEDS: u64 = 20;
@@ -110,11 +111,11 @@ fn main() {
     println!("per 100 sent marks, {SEEDS} seeds, Morse at 20 wpm");
     println!("| SNR | missed | split | long/short | false | gap | CER | CER, true dit |");
     println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
-    for snr in [-3.0, -4.0, -5.0, -6.0, -7.0, -8.0] {
+    for snr in [-7.0, -8.0, -9.0, -10.0, -11.0, -12.0] {
         let mut t = Tally::default();
         for seed in 0..SEEDS {
             let audio = on_air(&clean, MARGIN_S, FS, snr, 1000 + seed);
-            let runs = cw::detect_keying(&audio, FS, k.tone_hz, DEFAULT_BANDWIDTH_HZ);
+            let runs = cw::detect_matched(&audio, FS, k.tone_hz);
             t.cer_tracked += character_error_rate(EXCHANGE, &cw::decode_runs(&runs)).min(1.0);
             t.cer_true_dit += character_error_rate(EXCHANGE, &decode_with_dit(&runs, dit)).min(1.0);
             let runs = cw::merge_glitches(&runs, dit / 3.0);

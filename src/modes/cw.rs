@@ -709,21 +709,29 @@ pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -
 /// in a seventh; in the eighth (10 wpm at -14 dB) every width fails.
 pub const MATCHED_BANDWIDTH_DITS: f64 = 0.65;
 
-/// Decodes Morse audio keyed on `tone_hz`.
+/// Finds the keying with a filter matched to the sending speed.
 ///
 /// Two passes: the first detects with the fixed [`DEFAULT_BANDWIDTH_HZ`] to
-/// learn the sending speed, the second detects again with a filter matched
-/// to that speed and decodes the result. The narrower filter of a slow
-/// sender lets in much less noise. When the speed changes within the
-/// recording, the filter is matched to the fastest part, so no part of it
-/// is blurred.
-pub fn decode(samples: &[f32], sample_rate: f64, tone_hz: f64) -> String {
+/// learn the sending speed, the second detects again with its bandwidth at
+/// [`MATCHED_BANDWIDTH_DITS`] / dit. The narrower filter of a slow sender
+/// lets in much less noise. When the speed changes within the recording,
+/// the filter is matched to the fastest part, so no part of it is blurred.
+/// With no marks found, returns the first pass's runs.
+pub fn detect_matched(samples: &[f32], sample_rate: f64, tone_hz: f64) -> Vec<Run> {
     let first = detect_keying(samples, sample_rate, tone_hz, DEFAULT_BANDWIDTH_HZ);
-    let Some(dit) = fastest_dit(&first) else {
-        return String::new();
-    };
-    let bandwidth = (MATCHED_BANDWIDTH_DITS / dit).clamp(5.0, 120.0);
-    decode_runs(&detect_keying(samples, sample_rate, tone_hz, bandwidth))
+    match fastest_dit(&first) {
+        Some(dit) => {
+            let bandwidth = (MATCHED_BANDWIDTH_DITS / dit).clamp(5.0, 120.0);
+            detect_keying(samples, sample_rate, tone_hz, bandwidth)
+        }
+        None => first,
+    }
+}
+
+/// Decodes Morse audio keyed on `tone_hz`: [`detect_matched`], then
+/// [`decode_runs`].
+pub fn decode(samples: &[f32], sample_rate: f64, tone_hz: f64) -> String {
+    decode_runs(&detect_matched(samples, sample_rate, tone_hz))
 }
 
 #[cfg(test)]
