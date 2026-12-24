@@ -274,8 +274,11 @@ It is the neighbour's own key clicks. With its edges softened from 5 ms to
 What is left: copy is now clean to -6 dB and usable to about -9 dB.
 Before the filter change about half of the remaining errors fell in the
 first and last words, where the threshold levels and the speed trackers
-have the least history; that needs measuring again at the new levels. The
-next steps: a squelch for stretches with no keying, a filter width that
+have the least history. At the new levels the excess is smaller: at -9 dB
+26 of 69 edits (38%) fall in those two words, which are a quarter of the
+text, and at -10 dB 73 of 203 (36%), 20 seeds each. The errors are now
+mostly spread through the message, which points at the detector rather
+than the edges. The next steps: a squelch for stretches with no keying, a filter width that
 follows the sending speed, a locally tracked threshold and soft decisions,
 each measured the same way.
 
