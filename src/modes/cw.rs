@@ -680,10 +680,17 @@ pub const DEFAULT_BANDWIDTH_HZ: f64 = 40.0;
 /// parabola through its neighbours (in dB). Returns `None` for a recording
 /// shorter than one frame.
 pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -> Option<f64> {
+    strongest_tone(samples, sample_rate, low_hz, high_hz).map(|(hz, _)| hz)
+}
+
+/// [`find_tone`]'s peak and how far it stands above the median level of the
+/// band searched, as a power ratio.
+fn strongest_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -> Option<(f64, f64)> {
     use crate::dsp::spectrogram::Spectrogram;
     use crate::dsp::window::Window;
-    // About 2 Hz bins at 8 kHz: narrow enough to split two signals a few
-    // tens of hertz apart, and 0.5 s frames still fit a short recording.
+    // About 4 Hz bins at 8 kHz, refined below by interpolation: narrow
+    // enough to split two signals a few tens of hertz apart, and the
+    // quarter-second frames still fit a short recording.
     let size = (sample_rate / 2.0).max(16.0) as usize;
     let size = size.next_power_of_two() / 2;
     let spec = Spectrogram::new(size, size / 2, Window::BlackmanHarris);
@@ -711,7 +718,47 @@ pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -
     } else {
         0.0
     };
-    Some((peak as f64 + offset) * bin_hz)
+    let mut band: Vec<f64> = mean[lo..=hi].to_vec();
+    band.sort_by(f64::total_cmp);
+    let median = band[band.len() / 2].max(1e-30);
+    Some(((peak as f64 + offset) * bin_hz, mean[peak] / median))
+}
+
+/// The tone at points through the recording, as (seconds, hertz), for a
+/// transmitter that drifts.
+///
+/// Looks at two-second windows a second apart, each searched within
+/// `span_hz` of the previous window's tone (the first around `tone_hz`), so
+/// the track follows a slow slide without jumping to another signal. A
+/// window whose peak is not at least four times the median level of the
+/// band (keying paused, or too much noise) keeps the previous tone. A
+/// three-point median then removes single wrong windows.
+pub fn track_tone(samples: &[f32], sample_rate: f64, tone_hz: f64, span_hz: f64) -> Vec<(f64, f64)> {
+    let window = (2.0 * sample_rate) as usize;
+    let hop = sample_rate as usize;
+    let mut raw = Vec::new();
+    let mut tone = tone_hz;
+    let mut start = 0;
+    loop {
+        let end = (start + window).min(samples.len());
+        if let Some((hz, ratio)) = strongest_tone(&samples[start..end], sample_rate, tone - span_hz, tone + span_hz) {
+            if ratio >= 4.0 {
+                tone = hz;
+            }
+        }
+        raw.push(((start + end) as f64 / 2.0 / sample_rate, tone));
+        if end == samples.len() {
+            break;
+        }
+        start += hop;
+    }
+    (0..raw.len())
+        .map(|i| {
+            let mut three = [raw[i.saturating_sub(1)].1, raw[i].1, raw[(i + 1).min(raw.len() - 1)].1];
+            three.sort_by(f64::total_cmp);
+            (raw[i].0, three[1])
+        })
+        .collect()
 }
 
 /// Detector bandwidth for the second pass of [`decode`], in hertz per
@@ -990,6 +1037,31 @@ mod tests {
         assert!((strongest(0, second) - 701.0).abs() < 1.5);
         let expect = 700.0 + 2.0 * (seconds - 0.5);
         assert!((strongest(late, audio.len()) - expect).abs() < 1.5);
+    }
+
+    #[test]
+    fn tone_track_follows_a_drifting_transmitter() {
+        use crate::channel::on_air;
+        let fs = 8000.0;
+        let k = Keying {
+            drift_hz_per_s: 2.0,
+            ..Keying::default()
+        };
+        let audio = on_air(
+            &synthesize("VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO", fs, &k),
+            0.5,
+            fs,
+            -6.0,
+            12,
+        );
+        let track = track_tone(&audio, fs, 700.0, 30.0);
+        assert!(track.len() > 20);
+        // Inside the message the track is within 3 Hz of the true tone.
+        let message_s = audio.len() as f64 / fs - 1.0;
+        for &(t, hz) in track.iter().filter(|(t, _)| (1.5..message_s - 1.0).contains(t)) {
+            let truth = 700.0 + 2.0 * (t - 0.5);
+            assert!((hz - truth).abs() < 3.0, "at {t:.1} s: {hz:.1} Hz, sent {truth:.1}");
+        }
     }
 
     #[test]
