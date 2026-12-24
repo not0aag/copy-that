@@ -320,32 +320,38 @@ pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_
     use crate::dsp::fir::{Fir, kaiser_lowpass};
     use crate::dsp::oscillator::Oscillator;
 
-    let h = kaiser_lowpass(sample_rate, 0.5 * bandwidth_hz, 1.5 * bandwidth_hz, 60.0);
+    // Mix down, then drop to about 1 kHz (one sample per 1 ms frame) before
+    // the narrow filter. A 20 Hz-wide Kaiser transition at 8 kHz needs over a
+    // thousand taps; at 1 kHz it needs a hundred or so.
+    let step = ((FRAME_S * sample_rate).round() as usize).max(1);
+    let slow_rate = sample_rate / step as f64;
+    let frame_s = step as f64 / sample_rate;
+    let anti_alias = kaiser_lowpass(sample_rate, 2.0 * bandwidth_hz, 0.45 * slow_rate, 60.0);
+    let narrow = kaiser_lowpass(slow_rate, 0.5 * bandwidth_hz, 1.5 * bandwidth_hz, 60.0);
     let mut lo = Oscillator::new(sample_rate, tone_hz);
-    let mut fi = Fir::new(h.clone());
-    let mut fq = Fir::new(h);
-    let frame = ((FRAME_S * sample_rate).round() as usize).max(1);
-    let delay = fi.group_delay();
+    let (mut ai, mut aq) = (Fir::new(anti_alias.clone()), Fir::new(anti_alias));
+    let (mut ni, mut nq) = (Fir::new(narrow.clone()), Fir::new(narrow));
+    // Total delay, in output frames, rounded to the nearest frame.
+    let delay = ((ai.group_delay() as f64 / step as f64) + ni.group_delay() as f64).round() as usize;
+    let flush = (delay + 1) * step;
 
-    let mut mags = Vec::with_capacity(samples.len() / frame + 1);
-    let mut acc = 0.0;
-    let mut count = 0;
-    for (n, &x) in samples.iter().chain(std::iter::repeat_n(&0.0, delay)).enumerate() {
+    let mut mags = Vec::with_capacity(samples.len() / step + 1);
+    let mut produced = 0;
+    for (n, &x) in samples.iter().chain(std::iter::repeat_n(&0.0, flush)).enumerate() {
         let (c, s) = lo.next_iq();
-        let i = fi.process(x as f64 * c);
-        let q = fq.process(-(x as f64) * s);
-        if n < delay {
+        ai.push(x as f64 * c);
+        aq.push(-(x as f64) * s);
+        if (n + 1) % step != 0 {
             continue;
         }
-        acc += (i * i + q * q).sqrt();
-        count += 1;
-        if count == frame {
-            mags.push(acc / count as f64);
-            acc = 0.0;
-            count = 0;
+        let i = ni.process(ai.output());
+        let q = nq.process(aq.output());
+        produced += 1;
+        if produced > delay && mags.len() < samples.len().div_ceil(step) {
+            mags.push((i * i + q * q).sqrt());
         }
     }
-    threshold_runs(&mags, FRAME_S)
+    threshold_runs(&mags, frame_s)
 }
 
 /// Splits a magnitude track into on/off runs. Signal and noise levels are

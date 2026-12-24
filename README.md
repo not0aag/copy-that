@@ -38,10 +38,10 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | --- | --- |
 | -6 dB and above | 0.0% |
 | -7 dB | 0.3% |
-| -8 dB | 1.5% |
-| -9 dB | 6.6% |
+| -8 dB | 1.7% |
+| -9 dB | 6.8% |
 | -10 dB | 20% |
-| -11 dB | 39% |
+| -11 dB | 40% |
 | -12 dB | 75% |
 | -13 dB and below | nothing usable |
 

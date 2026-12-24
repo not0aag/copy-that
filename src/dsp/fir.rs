@@ -145,10 +145,23 @@ impl Fir {
 
     /// Filters one sample.
     pub fn process(&mut self, x: f64) -> f64 {
+        self.push(x);
+        self.output()
+    }
+
+    /// Takes in one sample without computing an output. With [`Fir::output`]
+    /// this makes a decimator: push every sample, compute only the outputs
+    /// that are kept.
+    pub fn push(&mut self, x: f64) {
         let n = self.taps.len();
         self.pos = if self.pos == 0 { n - 1 } else { self.pos - 1 };
         self.history[self.pos] = x;
         self.history[self.pos + n] = x;
+    }
+
+    /// The output for the samples pushed so far.
+    pub fn output(&self) -> f64 {
+        let n = self.taps.len();
         let window = &self.history[self.pos..self.pos + n];
         window.iter().zip(&self.taps).map(|(a, b)| a * b).sum()
     }
@@ -242,5 +255,17 @@ mod tests {
         assert_eq!(bessel_i0(0.0), 1.0);
         assert!((bessel_i0(1.0) - 1.266_065_877_752_008_4).abs() < 1e-14);
         assert!((bessel_i0(5.0) - 27.239_871_823_604_45).abs() < 1e-10);
+    }
+
+    #[test]
+    fn push_and_output_match_process() {
+        let taps = lowpass(8000.0, 500.0, 31);
+        let mut a = Fir::new(taps.clone());
+        let mut b = Fir::new(taps);
+        for n in 0..200 {
+            let x = ((n * 37) % 11) as f64 - 5.0;
+            b.push(x);
+            assert_eq!(a.process(x), b.output());
+        }
     }
 }
