@@ -72,7 +72,7 @@ A transmitter that drifts as it warms up is followed too. The decoder
 tracks the tone through the recording and its mixer slides along with it,
 so the narrow filter stays on the signal: a 2 Hz/s drift, 60 Hz over a
 30-second message, still copies with 2% of characters wrong at -6 dB,
-where a fixed filter got 89% wrong.
+where the same passes held at one tone got 92% wrong.
 
 Prosigns, two letters sent as one symbol with no gap between them, are
 written in angle brackets both ways:
