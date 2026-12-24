@@ -408,24 +408,9 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
 /// "TTT" and "EEE" key the same rhythm at different speeds. Such input is
 /// read as dits.
 pub fn decode_runs(runs: &[Run]) -> String {
-    let marks: Vec<f64> = runs.iter().filter(|r| r.on).map(|r| r.seconds).collect();
-    let Some(mut dit) = initial_dit(&marks) else {
+    let Some((dit, runs)) = clean_runs(runs) else {
         return String::new();
     };
-    // The first estimate counts noise spikes as marks, which drags the dit
-    // down and with it the glitch threshold, so more spikes survive. Merge,
-    // re-estimate from what is left, and repeat until the estimate settles.
-    let mut runs = merge_glitches(runs, dit / 3.0);
-    for _ in 0..5 {
-        let marks: Vec<f64> = runs.iter().filter(|r| r.on).map(|r| r.seconds).collect();
-        let next = initial_dit(&marks).unwrap_or(dit);
-        let settled = (next - dit).abs() < 0.01 * dit;
-        dit = next;
-        runs = merge_glitches(&runs, dit / 3.0);
-        if settled {
-            break;
-        }
-    }
     let runs = &runs[runs.iter().position(|r| r.on).unwrap_or(runs.len())..];
 
     // Track the speed forwards and backwards. Each pass is only behind where
@@ -516,6 +501,35 @@ fn track<'a>(runs: impl Iterator<Item = &'a Run>, mut dit: f64) -> Vec<f64> {
         }
     }
     out
+}
+
+/// The dit length a whole recording was sent at, from its runs: the
+/// estimate [`decode_runs`] starts from. `None` if there are no marks.
+pub fn estimate_dit(runs: &[Run]) -> Option<f64> {
+    clean_runs(runs).map(|(dit, _)| dit)
+}
+
+/// Removes glitches and estimates the dit together.
+///
+/// The first estimate counts noise spikes as marks, which drags the dit
+/// down and with it the glitch threshold (a third of a dit), so more spikes
+/// survive. So: merge, re-estimate from what is left, and repeat until the
+/// estimate moves by less than 1%.
+fn clean_runs(runs: &[Run]) -> Option<(f64, Vec<Run>)> {
+    let marks: Vec<f64> = runs.iter().filter(|r| r.on).map(|r| r.seconds).collect();
+    let mut dit = initial_dit(&marks)?;
+    let mut runs = merge_glitches(runs, dit / 3.0);
+    for _ in 0..5 {
+        let marks: Vec<f64> = runs.iter().filter(|r| r.on).map(|r| r.seconds).collect();
+        let next = initial_dit(&marks).unwrap_or(dit);
+        let settled = (next - dit).abs() < 0.01 * dit;
+        dit = next;
+        runs = merge_glitches(&runs, dit / 3.0);
+        if settled {
+            break;
+        }
+    }
+    Some((dit, runs))
 }
 
 /// Picks, for each run, the forward or the backward estimate.
@@ -848,6 +862,33 @@ mod tests {
         audio.extend(std::iter::repeat_n(0.0, 3 * fs as usize));
         audio.extend(synthesize("TEST", fs, &k));
         assert_eq!(decode(&audio, fs, k.tone_hz), "TEST K1ABC TEST");
+    }
+
+    #[test]
+    fn estimates_the_sending_speed_from_audio() {
+        use crate::channel::on_air;
+        let fs = 8000.0;
+        for wpm in [8.0, 15.0, 25.0, 40.0] {
+            let k = Keying {
+                wpm,
+                ..Keying::default()
+            };
+            let audio = on_air(&synthesize("CQ CQ DE VE3XYZ VE3XYZ K", fs, &k), 0.5, fs, 3.0, 11);
+            let dit = estimate_dit(&detect_keying(&audio, fs, k.tone_hz, DEFAULT_BANDWIDTH_HZ)).unwrap();
+            assert!(
+                (dit / k.dit_s() - 1.0).abs() < 0.1,
+                "{wpm} wpm: {:.1} ms for {:.1}",
+                dit * 1e3,
+                k.dit_s() * 1e3
+            );
+        }
+        assert_eq!(
+            estimate_dit(&[Run {
+                on: false,
+                seconds: 1.0
+            }]),
+            None
+        );
     }
 
     #[test]
