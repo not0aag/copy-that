@@ -43,6 +43,7 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | -10 dB | 20% |
 | -11 dB | 39% |
 | -12 dB | 75% |
+| -13 dB and below | nothing usable |
 
 Two changes moved this curve by about 6 dB in all. The first estimate of
 the dit length used to count noise spikes as dits, came out too short, and

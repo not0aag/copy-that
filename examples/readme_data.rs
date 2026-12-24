@@ -134,7 +134,7 @@ fn morse_error_rate() {
     println!("\nMorse, 20 wpm, {SEEDS} seeds per point");
     println!("| SNR in 2500 Hz | character error rate |\n| --- | --- |");
     let mut points = Vec::new();
-    for snr in (-12..=0).map(f64::from) {
+    for snr in (-15..=0).map(f64::from) {
         let cer = morse_cer(snr);
         println!("| {snr} dB | {:.1}% |", 100.0 * cer);
         points.push((snr, cer));
@@ -143,7 +143,7 @@ fn morse_error_rate() {
         width: 720,
         height: 400,
         x: Axis {
-            min: -12.0,
+            min: -15.0,
             max: 0.0,
             label: "SNR IN 2500 HZ (DB)".into(),
         },
