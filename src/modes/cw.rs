@@ -307,20 +307,23 @@ const FRAME_S: f64 = 0.001;
 
 /// Finds where a tone at `tone_hz` is keyed on and off.
 ///
-/// The audio is mixed down so the tone sits at 0 Hz, low-pass filtered to
-/// `bandwidth_hz`, and its magnitude compared against a threshold halfway
-/// between the tracked noise floor and the tracked tone level, with
-/// hysteresis so noise riding on an edge does not split one element into
-/// several. A narrower bandwidth rejects more noise but blurs fast keying;
-/// about 3 / dit length is the usual compromise.
+/// The audio is mixed down so the tone sits at 0 Hz and low-pass filtered,
+/// and its magnitude is compared against a threshold halfway between the
+/// tracked noise floor and the tracked tone level, with hysteresis so noise
+/// riding on an edge does not split one element into several.
+///
+/// The low-pass is a Kaiser design with its half-amplitude point at
+/// `bandwidth_hz`: flat to half of that, 60 dB down from one and a half
+/// times it. A narrower bandwidth rejects more noise and more of the
+/// neighbouring signals but blurs fast keying.
 pub fn detect_keying(samples: &[f32], sample_rate: f64, tone_hz: f64, bandwidth_hz: f64) -> Vec<Run> {
-    use crate::dsp::fir::{Fir, lowpass};
+    use crate::dsp::fir::{Fir, kaiser_lowpass};
     use crate::dsp::oscillator::Oscillator;
 
-    let taps = ((4.0 * sample_rate / bandwidth_hz).round() as usize) | 1;
+    let h = kaiser_lowpass(sample_rate, 0.5 * bandwidth_hz, 1.5 * bandwidth_hz, 60.0);
     let mut lo = Oscillator::new(sample_rate, tone_hz);
-    let mut fi = Fir::new(lowpass(sample_rate, bandwidth_hz, taps));
-    let mut fq = Fir::new(lowpass(sample_rate, bandwidth_hz, taps));
+    let mut fi = Fir::new(h.clone());
+    let mut fq = Fir::new(h);
     let frame = ((FRAME_S * sample_rate).round() as usize).max(1);
     let delay = fi.group_delay();
 
@@ -606,11 +609,13 @@ pub fn merge_glitches(runs: &[Run], min_s: f64) -> Vec<Run> {
     out
 }
 
-/// Detector bandwidth used by [`decode`]: wide enough for 40 wpm keying,
-/// narrow enough to reject 92% of the noise in a 2500 Hz passband. The
-/// low-pass works on the mixed-down signal, so it keeps 100 Hz either side of
-/// the tone: 200 Hz of the passband, not 100.
-pub const DEFAULT_BANDWIDTH_HZ: f64 = 100.0;
+/// Detector bandwidth used by [`decode`]. The low-pass works on the
+/// mixed-down signal, so it keeps 40 Hz on each side of the tone: 80 Hz of
+/// receiver bandwidth, about 3% of a 2500 Hz passband. That still copies 60
+/// wpm keying, and it rejects a signal 150 Hz away that is 20 dB stronger.
+/// It was 100 Hz with a Blackman filter until measurements showed how much
+/// copy the extra noise cost (DESIGN.md).
+pub const DEFAULT_BANDWIDTH_HZ: f64 = 40.0;
 
 /// Finds the frequency of the strongest steady tone between `low_hz` and
 /// `high_hz`, for when the operator has not said where the signal is.
@@ -947,8 +952,8 @@ mod tests {
         let fs = 8000.0;
         let text = "CQ CQ DE VE3XYZ VE3XYZ K";
         let k = Keying::default();
-        // SNR in 2500 Hz; the detector keeps 200 Hz of it, so it sees about
-        // 11 dB more.
+        // SNR in 2500 Hz; the detector keeps 80 Hz of it, so it sees about
+        // 15 dB more.
         for (seed, snr) in [(1, 10.0), (2, 3.0), (3, 0.0)] {
             let audio = on_air(&synthesize(text, fs, &k), 0.5, fs, snr, seed);
             assert_eq!(decode(&audio, fs, k.tone_hz), text, "SNR {snr} dB");
