@@ -19,8 +19,8 @@ a target SNR is
 $$\sigma = \sqrt{\frac{P}{10^{\mathrm{SNR}/10}} \cdot \frac{f_s/2}{2500}}$$
 
 A narrow mode can therefore copy at a negative SNR: its own filter is far
-narrower than 2500 Hz. The Morse detector keeps 200 Hz of the passband (see
-below), so it sees $10\log_{10}(2500/200) \approx 11$ dB more SNR than the
+narrower than 2500 Hz. The Morse detector keeps 80 Hz of the passband (see
+below), so it sees $10\log_{10}(2500/80) \approx 15$ dB more SNR than the
 quoted figure.
 
 **Test signals.** Every noisy test signal sits inside half a second of noise
@@ -57,6 +57,16 @@ with $f_c$ in cycles per sample. Blackman gives a stopband near -74 dB, below
 the noise floor of 16-bit recordings, for a transition band about
 $5.5 f_s / N$ wide. $N$ is odd so the delay $M$ is a whole number of samples
 and the decoders can line filtered audio up with the original exactly.
+
+When the transition width matters more than a fixed stopband, as when a
+strong signal sits just outside the band, the Kaiser design takes the spec
+directly. For stopband attenuation $A$ dB over a transition $\Delta f$ wide,
+
+$$\beta = 0.1102\,(A - 8.7) \ \ (A > 50), \qquad N \approx \frac{A - 8}{2.285 \cdot 2\pi\,\Delta f / f_s} + 1$$
+
+and the window is $I_0\bigl(\beta\sqrt{1 - (n/M)^2}\bigr) / I_0(\beta)$, with
+$I_0$ the zeroth-order modified Bessel function, summed as a power series.
+A test checks each design against its own spec at every frequency.
 
 The streaming filter keeps its history twice over in one buffer, so every
 output is a single contiguous dot product with no wrap-around branch.
@@ -120,10 +130,11 @@ spectral floor under the whole signal.
 
 1. Mix the audio down by the tone frequency, so the tone sits at 0 Hz as a
    complex baseband signal $I + jQ$.
-2. Low-pass $I$ and $Q$ at 100 Hz with the FIR above. Because the signal is
-   now at 0 Hz, this keeps 100 Hz on each side of the tone: 200 Hz of
-   receiver bandwidth. It throws away 92% of the noise in a 2500 Hz passband
-   and still passes 40 wpm keying.
+2. Low-pass $I$ and $Q$ with a Kaiser-window FIR whose half-amplitude
+   point is at 40 Hz: flat to 20 Hz, 60 dB down from 60 Hz (485 taps at
+   8 kHz). Because the signal is now at 0 Hz, this keeps 40 Hz on each side
+   of the tone: 80 Hz of receiver bandwidth, about 3% of a 2500 Hz
+   passband. It still passes 60 wpm keying.
 3. Average the magnitude $\sqrt{I^2 + Q^2}$ over 1 ms frames.
 4. Threshold the frames. The tone level and noise level are tracked
    separately, starting from the 90th and 10th percentiles of the whole
@@ -222,14 +233,51 @@ moved -6 dB to 1.3%, because the detector's filters no longer start
 exactly on a mark, and -7 dB to 7.6%, because noise in the margins can now
 come out as characters.
 
-What is left: about half of the remaining edits fall in the first and last
-words, which are a quarter of the text (7 of about 14 at -6 dB, 35 of about
-79 at -7 dB, 20 seeds). That is where the threshold levels and the speed
-trackers have the least history, and at -7 dB also where noise before the
-message gets decoded. Next come a squelch that ignores stretches with no
-keying in them, then the detector improvements (integrating over a dit
-instead of a fixed filter, a locally tracked threshold, soft decisions),
-measured the same way.
+### The detector filter
+
+With the decoder no longer falling over, the detector's 100 Hz Blackman
+filter was the next suspect. It kept 200 Hz of receiver noise, and its
+transition band was 137 Hz wide. Keying at 20 wpm needs far less than that:
+the threshold only has to see each element's level, not its edges in
+detail. A Kaiser low-pass with its half-amplitude point at 40 Hz keeps 80
+Hz and still decodes 60 wpm at 0 dB. Character error rate, 20 seeds:
+
+| SNR | 100 Hz Blackman | 40 Hz Kaiser |
+| --- | --- | --- |
+| -7 dB | 7.3% | 0.3% |
+| -8 dB | 22.7% | 1.5% |
+| -9 dB | 61% | 6.6% |
+| -10 dB | 100% | 20% |
+
+A 30 Hz design copies a little better in noise (-8 dB: 1.2%) but its
+impulse response is longer than a dit, and it loses a neighbour 100 Hz
+away that the 40 Hz design rejects. 50 Hz lets in visibly more noise
+(-8 dB: 3.6%).
+
+`examples/morse_selectivity.rs` puts a second station beside the wanted one
+(wanted at 0 dB SNR, noise set against it alone) and counts exact copies
+out of 10:
+
+| neighbour | +0 dB | +10 dB | +20 dB | +30 dB |
+| --- | --- | --- | --- | --- |
+| 75 Hz away | 10 | 10 | 0 | 0 |
+| 100 Hz away | 10 | 10 | 6 | 0 |
+| 150 Hz away | 10 | 10 | 10 | 0 |
+| 200 Hz away | 10 | 10 | 10 | 10 |
+| 300 Hz away | 10 | 10 | 10 | 10 |
+
+The failure at 150 Hz and +30 dB is not the filter: with 60 dB of
+stopband the neighbour's carrier arrives 30 dB below the wanted signal.
+It is the neighbour's own key clicks. With its edges softened from 5 ms to
+12 ms the same cell copies 10 out of 10, and so does 100 Hz at +20 dB.
+
+What is left: copy is now clean to -6 dB and usable to about -9 dB.
+Before the filter change about half of the remaining errors fell in the
+first and last words, where the threshold levels and the speed trackers
+have the least history; that needs measuring again at the new levels. The
+next steps: a squelch for stretches with no keying, a filter width that
+follows the sending speed, a locally tracked threshold and soft decisions,
+each measured the same way.
 
 ## PNG output
 
