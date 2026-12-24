@@ -196,6 +196,10 @@ pub struct Keying {
     /// that each letter keeps the sound it will have at full speed. `None`,
     /// or a value not below `wpm`, means standard spacing.
     pub farnsworth_wpm: Option<f64>,
+    /// Transmitter drift in hertz per second: the tone starts at `tone_hz`
+    /// and slides at this rate. Old valve rigs and cheap crystal-less kits
+    /// drift as they warm up, and the receiving end has to follow.
+    pub drift_hz_per_s: f64,
 }
 
 impl Default for Keying {
@@ -205,6 +209,7 @@ impl Default for Keying {
             tone_hz: 700.0,
             rise_s: 0.005,
             farnsworth_wpm: None,
+            drift_hz_per_s: 0.0,
         }
     }
 }
@@ -260,7 +265,17 @@ pub fn synthesize(text: &str, sample_rate: f64, keying: &Keying) -> Vec<f32> {
     gate.extend(std::iter::repeat_n(false, rise.ceil() as usize));
     let shape = raised_cosine_edges(&gate, rise);
     let mut osc = crate::dsp::oscillator::Oscillator::new(sample_rate, keying.tone_hz);
-    shape.iter().map(|&a| a as f32 * osc.next_sample()).collect()
+    let slide = keying.drift_hz_per_s / sample_rate;
+    shape
+        .iter()
+        .enumerate()
+        .map(|(n, &a)| {
+            if slide != 0.0 {
+                osc.set_frequency(keying.tone_hz + slide * n as f64);
+            }
+            a as f32 * osc.next_sample()
+        })
+        .collect()
 }
 
 /// Turns an on/off gate into an amplitude envelope with raised-cosine ramps
@@ -944,6 +959,37 @@ mod tests {
             }]),
             None
         );
+    }
+
+    #[test]
+    fn drift_slides_the_tone_at_the_set_rate() {
+        use crate::dsp::goertzel::Goertzel;
+        let fs = 8000.0;
+        let k = Keying {
+            drift_hz_per_s: 2.0,
+            ..Keying::default()
+        };
+        // A long run of dahs keeps the tone on most of the time.
+        let audio = synthesize(&"O".repeat(40), fs, &k);
+        let seconds = audio.len() as f64 / fs;
+        let strongest = |from: usize, to: usize| -> f64 {
+            (0..400)
+                .map(|i| 650.0 + 0.5 * i as f64)
+                .max_by(|&a, &b| {
+                    let p = |f: f64| {
+                        let mut g = Goertzel::new(fs, f);
+                        audio[from..to].iter().for_each(|&x| g.push(x as f64));
+                        g.power()
+                    };
+                    p(a).total_cmp(&p(b))
+                })
+                .unwrap()
+        };
+        let second = fs as usize;
+        let late = audio.len() - second;
+        assert!((strongest(0, second) - 701.0).abs() < 1.5);
+        let expect = 700.0 + 2.0 * (seconds - 0.5);
+        assert!((strongest(late, audio.len()) - expect).abs() < 1.5);
     }
 
     #[test]
