@@ -703,8 +703,10 @@ pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -
 /// inverse dit: the half-amplitude point is at 0.65 / dit, 10.8 Hz at
 /// 20 wpm. A filter matched to one dit (an average over exactly a dit's
 /// length) falls to half amplitude at 0.60 / dit, so this is close to the
-/// best a linear filter can do for one element at a time. Measured over
-/// 10 to 50 wpm, 0.65 beat 1.0, 0.8 and 0.5 at every speed.
+/// best a linear filter can do for one element at a time. Against 1.0, 0.8
+/// and 0.5 over 10 to 50 wpm (`examples/morse_bandwidth.rs`), 0.65 had the
+/// lowest error rate in six of eight cases and was 0.2 points off the best
+/// in a seventh; in the eighth (10 wpm at -14 dB) every width fails.
 pub const MATCHED_BANDWIDTH_DITS: f64 = 0.65;
 
 /// Decodes Morse audio keyed on `tone_hz`.

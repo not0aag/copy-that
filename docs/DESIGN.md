@@ -278,10 +278,48 @@ stopband the neighbour's carrier arrives 30 dB below the wanted signal.
 It is the neighbour's own key clicks. With its edges softened from 5 ms to
 12 ms the same cell copies 10 out of 10, and so does 100 Hz at +20 dB.
 
-What is left: copy is now clean to -6 dB and usable to about -9 dB.
-Before the filter change about half of the remaining errors fell in the
-first and last words, where the threshold levels and the speed trackers
-have the least history. At the new levels the excess is smaller: at -9 dB
+### Listening twice
+
+A fixed bandwidth has to suit the fastest sender it expects, so for anyone
+slower it lets in noise the keying does not need. The decoder now detects
+twice. The first pass, at the fixed 40 Hz, only has to get the speed
+right. The second pass detects again with the half-amplitude point at
+$c / t_{\mathrm{dit}}$ and decodes that.
+
+The natural choice of $c$ comes from the matched filter. The best linear
+filter for finding a rectangular pulse of length $T$ in white noise
+averages over exactly $T$; its response is $|\mathrm{sinc}(fT)|$, which
+falls to half at $fT \approx 0.60$. `examples/morse_bandwidth.rs` tried
+$c$ = 1.0, 0.8, 0.65 and 0.5 from 10 to 50 wpm, with the SNR scaled so
+every speed gets the same energy per dit as 20 wpm:
+
+| wpm | SNR | fixed 40 Hz | c = 1 | c = 0.8 | c = 0.65 | c = 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 | -12.0 dB | 45.4% | 3.3% | 1.2% | 0.8% | 1.5% |
+| 10 | -14.0 dB | 100% | 92.1% | 82.3% | 60.0% | 43.5% |
+| 20 | -9.0 dB | 7.5% | 1.0% | 0.6% | 0.2% | 5.2% |
+| 20 | -11.0 dB | 38.3% | 16.2% | 7.9% | 3.3% | 9.8% |
+| 35 | -6.6 dB | 5.0% | 2.1% | 1.0% | 0.4% | 3.8% |
+| 35 | -8.6 dB | 25.0% | 19.4% | 10.6% | 5.8% | 10.8% |
+| 50 | -5.0 dB | 0.6% | 1.5% | 0.2% | 0.4% | 1.9% |
+| 50 | -7.0 dB | 7.3% | 10.6% | 5.8% | 3.1% | 7.7% |
+
+0.65 wins nearly everywhere, close to the matched filter's 0.60. Narrower
+than that, at 0.5, the filter's own response to a dit is longer than the
+dit, and gaps start to fill in.
+
+When the speed changes inside a recording, the second filter is matched to
+the fastest stretch (the 10th percentile of the tracked dit), so a burst
+of fast sending is not blurred; the slow stretches then get a filter a
+little wider than they need.
+
+On the 20 wpm curve in the README this took -10 dB from 20% of characters
+wrong to 2.2%, and -12 dB from 75% to 25%.
+
+What is left: copy is now clean to -8 dB and usable to about -11 dB.
+Before the first filter change about half of the remaining errors fell in
+the first and last words, where the threshold levels and the speed trackers
+have the least history. After the 40 Hz filter the excess was smaller: at -9 dB
 26 of 69 edits (38%) fall in those two words, which are a quarter of the
 text, and at -10 dB 73 of 203 (36%), 20 seeds each. The errors are now
 mostly spread through the message, which points at the detector rather
