@@ -130,15 +130,22 @@ spectral floor under the whole signal.
 
 1. Mix the audio down by the tone frequency, so the tone sits at 0 Hz as a
    complex baseband signal $I + jQ$.
-2. Low-pass $I$ and $Q$ with a Kaiser-window FIR whose half-amplitude
-   point is at 40 Hz: flat to 20 Hz, 60 dB down from 60 Hz (485 taps at
-   8 kHz). Because the signal is now at 0 Hz, this keeps 40 Hz on each side
-   of the tone: 80 Hz of receiver bandwidth, about 3% of a 2500 Hz
-   passband. It still passes 60 wpm keying.
-3. Average the magnitude $\sqrt{I^2 + Q^2}$ over 1 ms frames.
-4. Threshold the frames. The tone level and noise level are tracked
-   separately, starting from the 90th and 10th percentiles of the whole
-   track (not the extremes, so one noise spike cannot set the tone level).
+2. Drop to about 1 kHz, one sample per 1 ms frame. An anti-alias low-pass
+   (Kaiser, flat to twice the detector bandwidth, 60 dB down from 450 Hz,
+   81 taps at 8 kHz) runs at the full rate, and only every eighth output
+   is computed.
+3. Low-pass $I$ and $Q$ again at the low rate with a Kaiser-window FIR
+   whose half-amplitude point is at 40 Hz: flat to 20 Hz, 60 dB down from
+   60 Hz. That takes 93 taps at 1 kHz, where it would take 727 at 8 kHz.
+   Because the signal is now at 0 Hz, this keeps 40 Hz on each side of the
+   tone: 80 Hz of receiver bandwidth, about 3% of a 2500 Hz passband. It
+   still passes 60 wpm keying. (The commit that added the decimation gives
+   485 and 61 taps; those figures were wrong, these are counted.)
+4. Take the magnitude $\sqrt{I^2 + Q^2}$ of each 1 ms sample.
+5. Threshold the frames. The tone level and noise level are tracked
+   separately, starting from the means of the two groups of frames found
+   by two-means seeded at the 10th and 90th percentiles (not the extremes,
+   so one noise spike cannot set the tone level).
    The threshold sits halfway between them with 10% hysteresis, and each
    frame nudges whichever level it was classed as by 1%.
 
