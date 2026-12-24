@@ -38,6 +38,70 @@ pub fn lowpass(sample_rate: f64, cutoff_hz: f64, taps: usize) -> Vec<f64> {
     h
 }
 
+/// Low-pass taps designed to a specification with a Kaiser window: flat to
+/// `pass_hz`, at least `atten_db` down from `stop_hz` up. The length is
+/// whatever the spec needs (Kaiser's estimate, rounded up to odd).
+///
+/// The Blackman design above fixes the stopband near -74 dB and leaves the
+/// transition width to the tap count. When a strong signal sits just outside
+/// the band, the transition width is what matters, and the Kaiser window
+/// trades exactly as much stopband depth for it as the spec allows.
+///
+/// # Panics
+///
+/// If the band edges are not `0 < pass_hz < stop_hz < fs/2`, or `atten_db`
+/// is not positive.
+pub fn kaiser_lowpass(sample_rate: f64, pass_hz: f64, stop_hz: f64, atten_db: f64) -> Vec<f64> {
+    assert!(
+        0.0 < pass_hz && pass_hz < stop_hz && stop_hz < sample_rate / 2.0,
+        "band edges must satisfy 0 < pass < stop < fs/2"
+    );
+    assert!(atten_db > 0.0, "attenuation must be positive");
+    let beta = if atten_db > 50.0 {
+        0.1102 * (atten_db - 8.7)
+    } else if atten_db >= 21.0 {
+        0.5842 * (atten_db - 21.0).powf(0.4) + 0.07886 * (atten_db - 21.0)
+    } else {
+        0.0
+    };
+    let width = 2.0 * PI * (stop_hz - pass_hz) / sample_rate;
+    let taps = (((atten_db - 8.0) / (2.285 * width)).ceil() as usize + 1) | 1;
+    let fc = 0.5 * (pass_hz + stop_hz) / sample_rate;
+    let mid = (taps / 2) as f64;
+    let i0_beta = bessel_i0(beta);
+    let mut h: Vec<f64> = (0..taps)
+        .map(|i| {
+            let n = i as f64 - mid;
+            let sinc = if n == 0.0 {
+                2.0 * fc
+            } else {
+                (2.0 * PI * fc * n).sin() / (PI * n)
+            };
+            let r = n / mid;
+            sinc * bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta
+        })
+        .collect();
+    let dc: f64 = h.iter().sum();
+    h.iter_mut().for_each(|x| *x /= dc);
+    h
+}
+
+/// Modified Bessel function of the first kind, order zero, by its power
+/// series. Converges quickly for the arguments a Kaiser window uses (under
+/// about 15).
+fn bessel_i0(x: f64) -> f64 {
+    let q = 0.25 * x * x;
+    let (mut sum, mut term) = (1.0, 1.0);
+    for k in 1..200 {
+        term *= q / (k * k) as f64;
+        sum += term;
+        if term < 1e-16 * sum {
+            break;
+        }
+    }
+    sum
+}
+
 /// Magnitude response of `taps` at `freq_hz`, linear.
 pub fn gain_at(taps: &[f64], sample_rate: f64, freq_hz: f64) -> f64 {
     let w = 2.0 * PI * freq_hz / sample_rate;
@@ -152,5 +216,31 @@ mod tests {
             b.extend(block.iter().map(|&x| pieces.process(x)));
         }
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn kaiser_design_meets_its_spec() {
+        let fs = 8000.0;
+        for (pass, stop, atten) in [(60.0, 130.0, 60.0), (100.0, 150.0, 80.0), (1000.0, 1400.0, 40.0)] {
+            let h = kaiser_lowpass(fs, pass, stop, atten);
+            assert!(h.len() % 2 == 1);
+            for k in 0..=20 {
+                let f = pass * k as f64 / 20.0;
+                assert!(db(gain_at(&h, fs, f)).abs() < 0.1, "{pass}/{stop}: {f} Hz");
+            }
+            let mut f = stop;
+            while f < fs / 2.0 {
+                let g = db(gain_at(&h, fs, f));
+                assert!(g < -atten + 0.5, "{pass}/{stop}/{atten}: {g:.1} dB at {f} Hz");
+                f += 3.7;
+            }
+        }
+    }
+
+    #[test]
+    fn bessel_i0_matches_known_values() {
+        assert_eq!(bessel_i0(0.0), 1.0);
+        assert!((bessel_i0(1.0) - 1.266_065_877_752_008_4).abs() < 1e-14);
+        assert!((bessel_i0(5.0) - 27.239_871_823_604_45).abs() < 1e-10);
     }
 }
