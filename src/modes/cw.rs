@@ -515,6 +515,25 @@ pub fn estimate_dit(runs: &[Run]) -> Option<f64> {
     clean_runs(runs).map(|(dit, _)| dit)
 }
 
+/// The dit length of the fastest stretch of a recording: the 10th
+/// percentile of the forward speed tracker's estimate over the marks. For a
+/// steady sender it is the same as [`estimate_dit`].
+fn fastest_dit(runs: &[Run]) -> Option<f64> {
+    let (dit, runs) = clean_runs(runs)?;
+    let tracked = track(runs.iter(), dit);
+    let mut at_marks: Vec<f64> = runs
+        .iter()
+        .zip(&tracked)
+        .filter(|(r, _)| r.on)
+        .map(|(_, d)| *d)
+        .collect();
+    if at_marks.is_empty() {
+        return None;
+    }
+    at_marks.sort_by(f64::total_cmp);
+    Some(at_marks[at_marks.len() / 10])
+}
+
 /// Removes glitches and estimates the dit together.
 ///
 /// The first estimate counts noise spikes as marks, which drags the dit
@@ -680,9 +699,29 @@ pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -
     Some((peak as f64 + offset) * bin_hz)
 }
 
+/// Detector bandwidth for the second pass of [`decode`], in hertz per
+/// inverse dit: the half-amplitude point is at 0.65 / dit, 10.8 Hz at
+/// 20 wpm. A filter matched to one dit (an average over exactly a dit's
+/// length) falls to half amplitude at 0.60 / dit, so this is close to the
+/// best a linear filter can do for one element at a time. Measured over
+/// 10 to 50 wpm, 0.65 beat 1.0, 0.8 and 0.5 at every speed.
+pub const MATCHED_BANDWIDTH_DITS: f64 = 0.65;
+
 /// Decodes Morse audio keyed on `tone_hz`.
+///
+/// Two passes: the first detects with the fixed [`DEFAULT_BANDWIDTH_HZ`] to
+/// learn the sending speed, the second detects again with a filter matched
+/// to that speed and decodes the result. The narrower filter of a slow
+/// sender lets in much less noise. When the speed changes within the
+/// recording, the filter is matched to the fastest part, so no part of it
+/// is blurred.
 pub fn decode(samples: &[f32], sample_rate: f64, tone_hz: f64) -> String {
-    decode_runs(&detect_keying(samples, sample_rate, tone_hz, DEFAULT_BANDWIDTH_HZ))
+    let first = detect_keying(samples, sample_rate, tone_hz, DEFAULT_BANDWIDTH_HZ);
+    let Some(dit) = fastest_dit(&first) else {
+        return String::new();
+    };
+    let bandwidth = (MATCHED_BANDWIDTH_DITS / dit).clamp(5.0, 120.0);
+    decode_runs(&detect_keying(samples, sample_rate, tone_hz, bandwidth))
 }
 
 #[cfg(test)]

@@ -36,23 +36,22 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 
 | SNR in 2500 Hz | characters wrong |
 | --- | --- |
-| -6 dB and above | 0.0% |
-| -7 dB | 0.3% |
-| -8 dB | 1.7% |
-| -9 dB | 6.8% |
-| -10 dB | 20% |
-| -11 dB | 40% |
-| -12 dB | 75% |
-| -13 dB and below | nothing usable |
+| -8 dB and above | 0.0% |
+| -9 dB | 0.6% |
+| -10 dB | 2.2% |
+| -11 dB | 7.2% |
+| -12 dB | 25% |
+| -13 dB | 80% |
+| -14 dB and below | nothing usable |
 
-Two changes moved this curve by about 6 dB in all. The first estimate of
-the dit length used to count noise spikes as dits, came out too short, and
-let more spikes through the glitch filter that depends on it; it is now
-re-estimated after the filter until it settles. Then the detector's
-low-pass went from a 100 Hz Blackman filter to a 40 Hz Kaiser design, which
-lets in less than half as much noise and still copies 60 wpm.
-[docs/DESIGN.md](docs/DESIGN.md) has the measurements. A trained ear
-copies down to around -10 dB, so the decoder is now close to that.
+Three changes moved this curve down by about 8 dB in all. The first
+estimate of the dit length used to count noise spikes as dits, came out
+too short, and let more spikes through the glitch filter that depends on
+it; it is now re-estimated after the filter until it settles. The
+detector's low-pass went from a 100 Hz Blackman filter to a 40 Hz Kaiser
+design. And the decoder now listens twice: once to learn the sending
+speed, then again through a filter matched to that speed, about 11 Hz wide
+at 20 wpm. [docs/DESIGN.md](docs/DESIGN.md) has the measurements.
 
 The decoder follows changes in sending speed. It estimates the dit length
 from the last ten marks, once reading forwards through the message and once
