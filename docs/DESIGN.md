@@ -336,10 +336,10 @@ passes then slides along straight lines between the points.
 | drift | over the message | 0 dB tracked | 0 dB fixed | -6 dB tracked | -6 dB fixed | -9 dB tracked | -9 dB fixed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 Hz/s | 0 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.4% | 0.0% |
-| 0.5 Hz/s | 15 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 3.5% |
-| 1 Hz/s | 30 Hz | 0.0% | 25.8% | 0.4% | 43.5% | 0.6% | 46.5% |
-| 2 Hz/s | 60 Hz | 0.0% | 88.1% | 0.0% | 92.5% | 0.2% | 90.6% |
-| 4 Hz/s | 120 Hz | 0.0% | 94.2% | 0.0% | 97.7% | 0.4% | 96.0% |
+| 0.5 Hz/s | 15 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.3% |
+| 1 Hz/s | 30 Hz | 0.0% | 47.5% | 0.4% | 43.5% | 0.6% | 49.2% |
+| 2 Hz/s | 60 Hz | 0.0% | 69.8% | 0.0% | 94.4% | 0.0% | 98.3% |
+| 4 Hz/s | 120 Hz | 0.0% | 100.0% | 0.0% | 100.0% | 0.2% | 100.0% |
 
 With no drift, tracking costs one character in 250 at -9 dB, where noise
 sometimes moves a window's peak a few hertz.
@@ -361,8 +361,8 @@ have the least history. After the 40 Hz filter the excess was smaller: at -9 dB
 text, and at -10 dB 73 of 203 (36%), 20 seeds each. The errors are now
 mostly spread through the message, which points at the detector rather
 than the edges. The next steps: a squelch for stretches with no keying, a filter width that
-follows the sending speed, a locally tracked threshold and soft decisions,
-each measured the same way.
+follows the sending speed and soft decisions, each measured the same way.
+(A locally tracked threshold came next; see Fading below.)
 
 ### Fading
 
@@ -372,20 +372,44 @@ Gaussian process low-passed to the fade rate, which makes it Rayleigh
 distributed. It is scaled to unit mean power, so the SNR is the average
 over the message; inside a fade it is far lower. The gain is made at
 100 Hz and interpolated, since the fades are much slower than that.
-`examples/morse_fading.rs`, the exchange at 20 wpm, 10 seeds:
+`examples/morse_fading.rs`, the exchange at 20 wpm, 10 seeds. Before the
+change below:
 
-| fading | 0 dB | -3 dB | -6 dB | -9 dB |
+| fading | 20 dB | 10 dB | 0 dB | -6 dB |
 | --- | --- | --- | --- | --- |
 | none | 0.0% | 0.0% | 0.0% | 0.0% |
-| 0.1 Hz | 6.7% | 9.4% | 24.0% | 54.2% |
-| 0.5 Hz | 47.5% | 48.5% | 50.4% | 55.6% |
-| 2 Hz | 85.2% | 84.2% | 86.0% | 89.6% |
+| 0.1 Hz | 2.7% | 4.6% | 6.7% | 24.0% |
+| 0.5 Hz | 46.0% | 46.2% | 47.5% | 50.4% |
+| 2 Hz | 83.3% | 84.6% | 85.2% | 86.0% |
 
-Fading is now the weak point. At 0.5 Hz and above the error rate hardly
-depends on the noise, so it is not the deep fades themselves that lose
-the text. The threshold is: the tone level only moves while the key is
-down, so after a peak it stays high, every mark in the next dip falls
-under the threshold, and the dit estimate and the word gaps go with them.
+At 0.5 Hz the error rate hardly depended on the noise: nearly half the
+text was lost at 20 dB. Printing the detected runs for one seed at 30 dB
+showed why. The tone level only moved while the key was down, so after a
+strong peak it stayed high; every mark in the next fade fell under the
+threshold, never pulled the level down, and 11 seconds of keying went
+missing at once.
+
+The threshold now uses the lower of that tracked level and a local one,
+the 80th percentile of the frame magnitudes within a second either side
+(keying fills about half the time, so that sits on the marks). The local
+level is held at least 2.5 times the noise and a quarter of the tracked
+level, so a gap between words, or on a clean recording the filter's
+ringing, cannot pull the threshold down into nothing. After:
+
+| fading | 20 dB | 10 dB | 0 dB | -6 dB |
+| --- | --- | --- | --- | --- |
+| none | 0.0% | 0.0% | 0.0% | 0.0% |
+| 0.1 Hz | 1.7% | 2.9% | 7.1% | 25.4% |
+| 0.5 Hz | 37.3% | 37.1% | 40.4% | 44.0% |
+| 2 Hz | 75.8% | 76.0% | 76.9% | 80.4% |
+
+It also helps in plain noise, where the tracked level drifts with noise
+peaks: -11 dB from 7.4% to 6.5%, -12 dB from 24% to 18%, -13 dB from 79%
+to 66%. The missing stretches are gone, but fading still costs a lot.
+What is left is in the marks themselves: on the slope into a fade a dit
+comes out 30 ms long and the gap after it 80 ms, so characters split and
+merge. That needs a decoder that judges each mark against the level
+around it, not a threshold alone.
 
 ## PNG output
 

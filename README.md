@@ -38,10 +38,10 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | --- | --- |
 | -8 dB and above | 0.0% |
 | -9 dB | 0.6% |
-| -10 dB | 2.2% |
-| -11 dB | 7.4% |
-| -12 dB | 24% |
-| -13 dB | 79% |
+| -10 dB | 2.1% |
+| -11 dB | 6.5% |
+| -12 dB | 18% |
+| -13 dB | 66% |
 | -14 dB and below | nothing usable |
 
 Three changes moved this curve down by about 8 dB in all. The first

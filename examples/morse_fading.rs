@@ -22,7 +22,7 @@ fn main() {
     let clean = cw::synthesize(EXCHANGE, FS, &k);
     let signal_power = power(&clean);
     let margin = vec![0.0f32; (0.5 * FS) as usize];
-    let snrs = [0.0, -3.0, -6.0, -9.0];
+    let snrs = [20.0, 10.0, 0.0, -6.0];
     print!("| fading |");
     for snr in snrs {
         print!(" {snr} dB |");

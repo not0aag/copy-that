@@ -394,6 +394,39 @@ pub fn detect_keying_along(samples: &[f32], sample_rate: f64, track: &[(f64, f64
 
 /// Splits a magnitude track into on/off runs. Signal and noise levels are
 /// tracked separately: each frame nudges whichever estimate it is closer to.
+/// The level of the tone near each frame: the 80th percentile of the
+/// magnitudes within a second either side, worked out every 100 ms and
+/// interpolated between. Keying fills about half the time, so this sits on
+/// the marks while the signal is there, and it follows a fade down where a
+/// level that only moves while the key is down would stay at the last peak.
+fn local_level(mags: &[f64], frame_s: f64) -> Vec<f64> {
+    const HALF_S: f64 = 1.0;
+    const PERCENTILE: f64 = 0.8;
+    let half = (HALF_S / frame_s) as usize;
+    let step = ((0.1 / frame_s) as usize).max(1);
+    let mut grid: Vec<(usize, f64)> = Vec::new();
+    let mut window = Vec::new();
+    let mut centre: usize = 0;
+    loop {
+        window.clear();
+        window.extend_from_slice(&mags[centre.saturating_sub(half)..(centre + half + 1).min(mags.len())]);
+        let rank = ((window.len() - 1) as f64 * PERCENTILE) as usize;
+        let (_, level, _) = window.select_nth_unstable_by(rank, f64::total_cmp);
+        grid.push((centre, *level));
+        if centre + 1 >= mags.len() {
+            break;
+        }
+        centre = (centre + step).min(mags.len() - 1);
+    }
+    let mut out = Vec::with_capacity(mags.len());
+    for pair in grid.windows(2) {
+        let ((c0, v0), (c1, v1)) = (pair[0], pair[1]);
+        out.extend((c0..c1).map(|k| v0 + (v1 - v0) * (k - c0) as f64 / (c1 - c0) as f64));
+    }
+    out.push(grid[grid.len() - 1].1);
+    out
+}
+
 fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     if mags.is_empty() {
@@ -416,8 +449,16 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
         low = sorted[..split].iter().sum::<f64>() / split as f64;
         high = sorted[split..].iter().sum::<f64>() / (sorted.len() - split) as f64;
     }
+    // The tone level used is the lower of the tracked one and the local
+    // one, so a fade brings the threshold down with it. The local level is
+    // kept at least 2.5 times the noise and a quarter of the tracked level, or
+    // a long stretch with no keying would put the threshold in the noise, or
+    // on a clean recording in the filter's ringing.
+    let local = local_level(mags, frame_s);
+    let mut tracked = high;
     let mut on = false;
-    for &m in mags {
+    for (&m, &near) in mags.iter().zip(&local) {
+        let high = tracked.min(near.max(2.5 * low).max(0.25 * tracked));
         let mid = 0.5 * (high + low);
         let hysteresis = 0.1 * (high - low);
         if on && m < mid - hysteresis {
@@ -426,7 +467,7 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
             on = true;
         }
         if on {
-            high += 0.01 * (m - high);
+            tracked += 0.01 * (m - tracked);
         } else {
             low += 0.01 * (m - low);
         }
