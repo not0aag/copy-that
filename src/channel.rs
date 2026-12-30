@@ -1,7 +1,8 @@
 //! Things that happen to a signal between transmitter and decoder.
 //!
-//! Only additive noise so far. Drift and fading come later; they live here so a
-//! test can stack them in the order a real path applies them.
+//! Additive noise and fading. Drift belongs to the transmitter and lives in
+//! each mode's encoder. Fading and noise live here so a test can stack them
+//! in the order a real path applies them: fade the signal, then add noise.
 
 use crate::dsp::noise::WhiteNoise;
 
@@ -67,6 +68,50 @@ pub fn on_air(signal: &[f32], margin_s: f64, sample_rate: f64, snr_db: f64, seed
     out
 }
 
+/// Slow fading ("QSB"): multiplies the signal by a gain that wanders the way
+/// a signal arriving over the ionosphere does.
+///
+/// The gain is the magnitude of a complex Gaussian process low-pass filtered
+/// to `fade_hz`, so it follows a Rayleigh distribution: most of the time near
+/// its mean, now and then deep in a fade (below a tenth of the mean power
+/// about a tenth of the time). It is scaled to unit mean power over the
+/// buffer, so an SNR measured afterwards still means what it says on
+/// average. For a narrowband mode such as Morse, flat fading like this is
+/// the whole story; the frequency-selective two-path model matters for the
+/// wider modes later.
+pub fn fade(samples: &mut [f32], sample_rate: f64, fade_hz: f64, seed: u64) {
+    use crate::dsp::fir::{Fir, lowpass};
+    use crate::dsp::noise::Rng;
+    // Make the gain at 100 Hz and interpolate: fades are far slower than
+    // that, and a narrow filter is cheap at the low rate.
+    const CONTROL_HZ: f64 = 100.0;
+    let n = (samples.len() as f64 / sample_rate * CONTROL_HZ).ceil() as usize + 2;
+    let taps = ((8.0 * CONTROL_HZ / fade_hz).round() as usize) | 1;
+    let (mut fi, mut fq) = (
+        Fir::new(lowpass(CONTROL_HZ, fade_hz, taps)),
+        Fir::new(lowpass(CONTROL_HZ, fade_hz, taps)),
+    );
+    let mut rng = Rng::new(seed);
+    let mut spare = None;
+    // Run the filters through their length first so the gain starts settled.
+    let gains: Vec<f64> = (0..taps + n)
+        .map(|_| {
+            let i = fi.process(rng.gaussian(&mut spare));
+            let q = fq.process(rng.gaussian(&mut spare));
+            (i * i + q * q).sqrt()
+        })
+        .skip(taps)
+        .collect();
+    let mean_power = gains.iter().map(|g| g * g).sum::<f64>() / gains.len() as f64;
+    let scale = 1.0 / mean_power.sqrt();
+    for (k, s) in samples.iter_mut().enumerate() {
+        let t = k as f64 / sample_rate * CONTROL_HZ;
+        let j = t as usize;
+        let g = gains[j] + (t - j as f64) * (gains[j + 1] - gains[j]);
+        *s *= (g * scale) as f32;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +163,31 @@ mod tests {
         diluted.extend(vec![0.0f32; 8000]);
         add_noise(&mut diluted, fs, 0.0, 4);
         assert!(power(&diluted[..8000]) < 0.6 * noise_only);
+    }
+
+    #[test]
+    fn fading_keeps_mean_power_and_follows_rayleigh_statistics() {
+        let fs = 8000.0;
+        let seconds = 600.0;
+        let mut x = vec![1.0f32; (seconds * fs) as usize];
+        fade(&mut x, fs, 0.5, 21);
+        assert!((power(&x) - 1.0).abs() < 0.02, "{}", power(&x));
+        // For Rayleigh fading, power below p times the mean happens with
+        // probability 1 - exp(-p).
+        let below = |p: f32| x.iter().filter(|&&g| g * g < p).count() as f64 / x.len() as f64;
+        assert!((below(0.1) - (1.0 - (-0.1f64).exp())).abs() < 0.02, "{}", below(0.1));
+        assert!((below(1.0) - (1.0 - (-1.0f64).exp())).abs() < 0.03, "{}", below(1.0));
+    }
+
+    #[test]
+    fn slower_fading_changes_less_from_one_moment_to_the_next() {
+        let fs = 1000.0;
+        let change = |fade_hz: f64| {
+            let mut x = vec![1.0f32; 200_000];
+            fade(&mut x, fs, fade_hz, 5);
+            // Mean change in gain over a tenth of a second.
+            x.windows(101).map(|w| (w[100] - w[0]).abs() as f64).sum::<f64>() / (x.len() - 100) as f64
+        };
+        assert!(change(0.2) < 0.5 * change(2.0));
     }
 }
