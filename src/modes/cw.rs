@@ -1350,4 +1350,34 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_fade_does_not_leave_the_threshold_above_the_signal() {
+        use crate::channel::{add_noise_for_power, fade, power};
+        // A strong signal fading at 0.5 Hz. With the threshold tied to a
+        // level that only moved while the key was down, this seed lost
+        // 11 seconds of keying after a peak.
+        let fs = 8000.0;
+        let k = Keying::default();
+        let text = "VE3XYZ DE K1ABC UR RST 579 579 NAME ALEN QTH TORONTO";
+        let clean = synthesize(text, fs, &k);
+        let mut signal = clean.clone();
+        fade(&mut signal, fs, 0.5, 101);
+        let mut audio = vec![0.0f32; 4000];
+        audio.extend(signal);
+        audio.extend(vec![0.0f32; 4000]);
+        add_noise_for_power(&mut audio, power(&clean), fs, 30.0, 5001);
+        let runs = detect_matched(&audio, fs, k.tone_hz);
+        let first = runs.iter().position(|r| r.on).unwrap();
+        let last = runs.iter().rposition(|r| r.on).unwrap();
+        let longest = runs[first..last]
+            .iter()
+            .filter(|r| !r.on)
+            .map(|r| r.seconds)
+            .fold(0.0, f64::max);
+        // The longest gap the sender keys is a word gap, 0.42 s. The deepest
+        // fade in this recording still hides 1.6 s; the old threshold lost
+        // 11.6 s.
+        assert!(longest < 3.0, "a {longest:.1} s stretch went missing");
+    }
 }
