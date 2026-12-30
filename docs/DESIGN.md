@@ -364,6 +364,29 @@ than the edges. The next steps: a squelch for stretches with no keying, a filter
 follows the sending speed, a locally tracked threshold and soft decisions,
 each measured the same way.
 
+### Fading
+
+`channel::fade` models slow fading (QSB) the way the HF channel
+simulators do for a single path: the gain is the magnitude of a complex
+Gaussian process low-passed to the fade rate, which makes it Rayleigh
+distributed. It is scaled to unit mean power, so the SNR is the average
+over the message; inside a fade it is far lower. The gain is made at
+100 Hz and interpolated, since the fades are much slower than that.
+`examples/morse_fading.rs`, the exchange at 20 wpm, 10 seeds:
+
+| fading | 0 dB | -3 dB | -6 dB | -9 dB |
+| --- | --- | --- | --- | --- |
+| none | 0.0% | 0.0% | 0.0% | 0.0% |
+| 0.1 Hz | 6.7% | 9.4% | 24.0% | 54.2% |
+| 0.5 Hz | 47.5% | 48.5% | 50.4% | 55.6% |
+| 2 Hz | 85.2% | 84.2% | 86.0% | 89.6% |
+
+Fading is now the weak point. At 0.5 Hz and above the error rate hardly
+depends on the noise, so it is not the deep fades themselves that lose
+the text. The threshold is: the tone level only moves while the key is
+down, so after a peak it stays high, every mark in the next dip falls
+under the threshold, and the dit estimate and the word gaps go with them.
+
 ## PNG output
 
 Pictures are written by the crate itself. Scanlines go unfiltered into a
