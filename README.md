@@ -38,7 +38,7 @@ WSJT-X and fldigi use, so these figures line up with what their meters show.
 | --- | --- |
 | -8 dB and above | 0.0% |
 | -9 dB | 0.6% |
-| -10 dB | 2.1% |
+| -10 dB | 1.8% |
 | -11 dB | 6.5% |
 | -12 dB | 18% |
 | -13 dB | 66% |
@@ -72,7 +72,13 @@ A transmitter that drifts as it warms up is followed too. The decoder
 tracks the tone through the recording and its mixer slides along with it,
 so the narrow filter stays on the signal: a 4 Hz/s drift, 120 Hz over a
 30-second message, copies without an error at -6 dB, where the same
-passes held at one tone got 98% of characters wrong.
+passes held at one tone lost the whole text.
+
+So is a signal that fades in and out, the slow rise and fall of a path
+over the ionosphere. The threshold follows the signal down into a fade
+within a fraction of a second, so with fades about every two seconds at
+10 dB, 6% of characters come out wrong, where a threshold set by the
+strongest marks lost 46%.
 
 Prosigns, two letters sent as one symbol with no gap between them, are
 written in angle brackets both ways:

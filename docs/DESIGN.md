@@ -335,11 +335,11 @@ passes then slides along straight lines between the points.
 
 | drift | over the message | 0 dB tracked | 0 dB fixed | -6 dB tracked | -6 dB fixed | -9 dB tracked | -9 dB fixed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 Hz/s | 0 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.4% | 0.0% |
-| 0.5 Hz/s | 15 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 2.3% |
-| 1 Hz/s | 30 Hz | 0.0% | 47.5% | 0.4% | 43.5% | 0.6% | 49.2% |
-| 2 Hz/s | 60 Hz | 0.0% | 69.8% | 0.0% | 94.4% | 0.0% | 98.3% |
-| 4 Hz/s | 120 Hz | 0.0% | 100.0% | 0.0% | 100.0% | 0.2% | 100.0% |
+| 0 Hz/s | 0 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.2% | 0.0% |
+| 0.5 Hz/s | 15 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 1.0% |
+| 1 Hz/s | 30 Hz | 0.0% | 81.9% | 0.0% | 47.9% | 0.4% | 48.3% |
+| 2 Hz/s | 60 Hz | 0.0% | 78.7% | 0.0% | 94.2% | 0.0% | 97.1% |
+| 4 Hz/s | 120 Hz | 0.0% | 98.8% | 0.0% | 100.0% | 0.2% | 100.0% |
 
 With no drift, tracking costs one character in 250 at -9 dB, where noise
 sometimes moves a window's peak a few hertz.
@@ -408,8 +408,36 @@ peaks: -11 dB from 7.4% to 6.5%, -12 dB from 24% to 18%, -13 dB from 79%
 to 66%. The missing stretches are gone, but fading still costs a lot.
 What is left is in the marks themselves: on the slope into a fade a dit
 comes out 30 ms long and the gap after it 80 ms, so characters split and
-merge. That needs a decoder that judges each mark against the level
-around it, not a threshold alone.
+merge.
+
+A second look at one seed at 20 dB found 106 marks where the clean signal
+has 128: whole dits were still missing inside fades, because a percentile
+over two seconds cannot fall as fast as the signal does. So a third level
+joined the other two, one that follows the signal itself. The magnitudes
+are averaged over 10 ms, then run through a peak follower forwards and
+another backwards, each jumping up at once and falling back with a 150 ms
+time constant, and each frame takes the higher of the two. Next to a mark
+one of them is always on it, so clean keying keeps its timing to the
+millisecond; inside a fade both have come down within a fraction of a
+second. Since 10 ms averages of noise alone peak higher than single
+frames, this level is held at 3 times a noise estimate taken from the
+20th percentile of all frames (for Rayleigh magnitudes the mean is 1.876
+times the 20th percentile). The threshold uses the lowest of the three
+levels:
+
+| fading | 20 dB | 10 dB | 0 dB | -6 dB |
+| --- | --- | --- | --- | --- |
+| none | 0.0% | 0.0% | 0.0% | 0.0% |
+| 0.1 Hz | 0.6% | 1.7% | 7.7% | 24.4% |
+| 0.5 Hz | 4.4% | 6.2% | 19.0% | 37.1% |
+| 2 Hz | 31.7% | 32.7% | 37.3% | 61.3% |
+
+The plain-noise curve did not get worse anywhere and -10 dB went from
+2.1% to 1.8%. A 100 ms release followed fades better still (2 Hz at 20 dB:
+16%) but let noise through at -8 dB, and a follower that took the lower
+of its two directions stretched the last dah of a clean message by 4 ms.
+2 Hz fading, where the signal can drop out inside one character, is what
+is left.
 
 ## PNG output
 

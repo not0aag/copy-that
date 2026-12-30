@@ -427,6 +427,43 @@ fn local_level(mags: &[f64], frame_s: f64) -> Vec<f64> {
     out
 }
 
+/// The level of the tone right around each frame, quick enough to follow a
+/// fade between one character and the next.
+///
+/// The magnitudes are averaged over 10 ms, then followed forwards and
+/// backwards by a peak follower that jumps up at once and falls back with a
+/// 150 ms time constant; each frame takes the higher of the two. Inside a
+/// mark, and between marks a few dits apart, both sit on the marks. Inside
+/// a fade both have fallen to the faded marks within a fraction of a second.
+fn following_level(mags: &[f64], frame_s: f64) -> Vec<f64> {
+    const AVERAGE_S: f64 = 0.01;
+    const RELEASE_S: f64 = 0.15;
+    let width = ((AVERAGE_S / frame_s) as usize).max(1);
+    let mut sum = 0.0;
+    let averaged: Vec<f64> = (0..mags.len())
+        .map(|k| {
+            sum += mags[k];
+            if k >= width {
+                sum -= mags[k - width];
+            }
+            sum / width.min(k + 1) as f64
+        })
+        .collect();
+    let release = (-frame_s / RELEASE_S).exp();
+    let mut level = vec![0.0; mags.len()];
+    let mut peak = 0.0f64;
+    for (k, &a) in averaged.iter().enumerate() {
+        peak = a.max(peak * release);
+        level[k] = peak;
+    }
+    let mut peak = 0.0f64;
+    for (k, &a) in averaged.iter().enumerate().rev() {
+        peak = a.max(peak * release);
+        level[k] = level[k].max(peak);
+    }
+    level
+}
+
 fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     if mags.is_empty() {
@@ -449,16 +486,24 @@ fn threshold_runs(mags: &[f64], frame_s: f64) -> Vec<Run> {
         low = sorted[..split].iter().sum::<f64>() / split as f64;
         high = sorted[split..].iter().sum::<f64>() / (sorted.len() - split) as f64;
     }
-    // The tone level used is the lower of the tracked one and the local
-    // one, so a fade brings the threshold down with it. The local level is
-    // kept at least 2.5 times the noise and a quarter of the tracked level, or
-    // a long stretch with no keying would put the threshold in the noise, or
-    // on a clean recording in the filter's ringing.
+    // The tone level used is the lowest of three: the tracked one; the
+    // local one, which is steadier in heavy noise; and the following one,
+    // which keeps up with a fade. Each lower level is held at a quarter of
+    // the tracked level, or on a clean recording the threshold would sink
+    // into the filter's ringing. The local level is also held at 2.5 times
+    // the tracked noise level. The following level comes from 10 ms
+    // averages, whose peaks in noise alone stand higher, so it is held at 3
+    // times the noise as estimated from the 20th percentile of all frames:
+    // for noise alone (Rayleigh magnitudes) the mean is 1.876 times that.
     let local = local_level(mags, frame_s);
+    let following = following_level(mags, frame_s);
+    let noise = 1.876 * sorted[sorted.len() / 5];
     let mut tracked = high;
     let mut on = false;
-    for (&m, &near) in mags.iter().zip(&local) {
-        let high = tracked.min(near.max(2.5 * low).max(0.25 * tracked));
+    for ((&m, &near), &quick) in mags.iter().zip(&local).zip(&following) {
+        let high = tracked
+            .min(near.max(2.5 * low).max(0.25 * tracked))
+            .min(quick.max(3.0 * noise).max(0.25 * tracked));
         let mid = 0.5 * (high + low);
         let hysteresis = 0.1 * (high - low);
         if on && m < mid - hysteresis {
