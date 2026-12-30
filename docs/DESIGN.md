@@ -323,27 +323,35 @@ out of it. At 1 Hz/s the tone moves 30 Hz over the 30-second test
 exchange, and with the two passes held at the tone found for the whole
 recording almost half the characters came out wrong.
 
-`track_tone` follows the tone instead. It searches two-second windows a
-second apart, each within 30 Hz of the previous window's tone (so it
-follows a slide and does not jump to a neighbour), keeps the old tone where
-no peak stands four times above the band's median, and smooths with a
-three-point median. The mixer in both detection passes then slides along
-straight lines between the points. `examples/morse_drift.rs`, 10 seeds:
+`track_tone` follows the tone instead. It looks at two-second windows a
+second apart. It starts from the middle window, searched within 120 Hz of
+the tone found for the whole recording, and walks out to both ends, each
+window searched within 30 Hz of its neighbour's tone, so it follows a
+slide and does not jump to a neighbouring signal. A window whose peak does
+not stand four times above the band's median keeps the previous tone, and
+a three-point median smooths the result. The mixer in both detection
+passes then slides along straight lines between the points.
+`examples/morse_drift.rs`, 10 seeds:
 
 | drift | over the message | 0 dB tracked | 0 dB fixed | -6 dB tracked | -6 dB fixed | -9 dB tracked | -9 dB fixed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 Hz/s | 0 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.4% | 0.0% |
 | 0.5 Hz/s | 15 Hz | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 3.5% |
 | 1 Hz/s | 30 Hz | 0.0% | 25.8% | 0.4% | 43.5% | 0.6% | 46.5% |
-| 2 Hz/s | 60 Hz | 2.3% | 88.1% | 2.3% | 92.5% | 5.0% | 90.6% |
-| 4 Hz/s | 120 Hz | 2.7% | 94.2% | 2.7% | 97.7% | 8.3% | 96.0% |
+| 2 Hz/s | 60 Hz | 0.0% | 88.1% | 0.0% | 92.5% | 0.2% | 90.6% |
+| 4 Hz/s | 120 Hz | 0.0% | 94.2% | 0.0% | 97.7% | 0.4% | 96.0% |
 
 With no drift, tracking costs one character in 250 at -9 dB, where noise
-sometimes moves a window's peak a few hertz. The 2.3% at 2 Hz/s even at
-0 dB is one seed in ten that lost its first three words. The track starts
-from the tone found for the whole recording, which for a slide is its
-middle, 30 Hz from where the message begins; starting from the first
-window's own peak is the next thing to try.
+sometimes moves a window's peak a few hertz.
+
+The first version walked from the start of the recording, searching the
+first window around the whole-recording tone. For a slide that tone is
+the middle of it, half the slide away from where the message begins, and
+one seed in ten at 2 Hz/s lost its first three words (2.3% at 0 dB). Starting
+from the middle fixed that, but at 4 Hz/s the averaged spectrum is so flat
+that the whole-recording peak can land anywhere along the slide, and the
+30 Hz search from it missed (36%). Searching the starting window four times
+as wide fixed both.
 
 What is left: copy is now clean to -8 dB and usable to about -11 dB.
 Before the first filter change about half of the remaining errors fell in

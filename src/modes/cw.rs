@@ -751,30 +751,57 @@ fn strongest_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) 
 /// transmitter that drifts.
 ///
 /// Looks at two-second windows a second apart, each searched within
-/// `span_hz` of the previous window's tone (the first around `tone_hz`), so
-/// the track follows a slow slide without jumping to another signal. A
+/// `span_hz` of its neighbour's tone, so the track follows a slow slide
+/// without jumping to another signal. The walk starts from the middle window,
+/// searched within four times `span_hz` of `tone_hz`, and goes out to both
+/// ends. A
 /// window whose peak is not at least four times the median level of the
 /// band (keying paused, or too much noise) keeps the previous tone. A
 /// three-point median then removes single wrong windows.
 pub fn track_tone(samples: &[f32], sample_rate: f64, tone_hz: f64, span_hz: f64) -> Vec<(f64, f64)> {
     let window = (2.0 * sample_rate) as usize;
     let hop = sample_rate as usize;
-    let mut raw = Vec::new();
-    let mut tone = tone_hz;
-    let mut start = 0;
-    loop {
-        let end = (start + window).min(samples.len());
-        if let Some((hz, ratio)) = strongest_tone(&samples[start..end], sample_rate, tone - span_hz, tone + span_hz) {
+    let starts: Vec<usize> = {
+        let mut v = vec![0];
+        while v[v.len() - 1] + window < samples.len() {
+            v.push(v[v.len() - 1] + hop);
+        }
+        v
+    };
+    let span = |start: usize| (start, (start + window).min(samples.len()));
+    let step = |tone: &mut f64, start: usize, reach: f64| {
+        let (a, b) = span(start);
+        if let Some((hz, ratio)) = strongest_tone(&samples[a..b], sample_rate, *tone - reach, *tone + reach) {
             if ratio >= 4.0 {
-                tone = hz;
+                *tone = hz;
             }
         }
-        raw.push(((start + end) as f64 / 2.0 / sample_rate, tone));
-        if end == samples.len() {
-            break;
-        }
-        start += hop;
+        *tone
+    };
+    // `tone_hz` usually comes from the whole recording, which for a steady
+    // slide lies somewhere along it, nearest the middle. So start from the
+    // middle window, searched four times as wide since nothing nearer is
+    // known yet, and walk out both ways. Starting at the beginning put the
+    // first window half the slide away from where the search was centred.
+    let middle = starts.len() / 2;
+    let mut hz = vec![tone_hz; starts.len()];
+    let mut tone = tone_hz;
+    hz[middle] = step(&mut tone, starts[middle], 4.0 * span_hz);
+    for i in middle + 1..starts.len() {
+        hz[i] = step(&mut tone, starts[i], span_hz);
     }
+    let mut tone = hz[middle];
+    for i in (0..middle).rev() {
+        hz[i] = step(&mut tone, starts[i], span_hz);
+    }
+    let raw: Vec<(f64, f64)> = starts
+        .iter()
+        .zip(&hz)
+        .map(|(&start, &f)| {
+            let (a, b) = span(start);
+            ((a + b) as f64 / 2.0 / sample_rate, f)
+        })
+        .collect();
     (0..raw.len())
         .map(|i| {
             let mut three = [raw[i.saturating_sub(1)].1, raw[i].1, raw[(i + 1).min(raw.len() - 1)].1];
