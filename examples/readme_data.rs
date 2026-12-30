@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 
-use copythat::channel::on_air;
+use copythat::channel::{fade, on_air};
 use copythat::dsp::spectrogram::Spectrogram;
 use copythat::dsp::window::Window;
 use copythat::measure::character_error_rate;
@@ -42,11 +42,30 @@ fn morse_waterfall() {
     let snr = -6.0;
     let k = Keying::default();
     let audio = on_air(&cw::synthesize(text, FS, &k), MARGIN_S, FS, snr, 7);
-    let decoded = cw::decode(&audio, FS, k.tone_hz);
-    println!("\nwaterfall at {snr} dB: sent {text:?}, decoded {decoded:?}");
+    println!("\nwaterfall at {snr} dB:");
+    waterfall_with_copy(&audio, text, k.tone_hz, "cw-waterfall.png");
+}
+
+/// The same call fading in and out about every two seconds, at 10 dB on
+/// average. The first seed tried, not a chosen one.
+fn morse_fading_waterfall() {
+    let text = "CQ CQ DE VE3XYZ VE3XYZ K";
+    let k = Keying::default();
+    let mut signal = cw::synthesize(text, FS, &k);
+    fade(&mut signal, FS, 0.5, 1);
+    let audio = on_air(&signal, MARGIN_S, FS, 10.0, 1);
+    println!("\nwaterfall with 0.5 Hz fading at 10 dB:");
+    waterfall_with_copy(&audio, text, k.tone_hz, "cw-fading.png");
+}
+
+/// Draws the waterfall of `audio` around `tone_hz` with the sent text and
+/// the decoder's output under it.
+fn waterfall_with_copy(audio: &[f32], text: &str, tone_hz: f64, name: &str) {
+    let decoded = cw::decode(audio, FS, tone_hz);
+    println!("sent {text:?}, decoded {decoded:?}");
 
     let spec = Spectrogram::new(512, 160, Window::BlackmanHarris);
-    let frames = spec.frames(&audio);
+    let frames = spec.frames(audio);
     let bin_hz = spec.bin_hz(FS);
     let (lo, hi) = ((450.0 / bin_hz) as usize, (950.0 / bin_hz) as usize);
     let levels = Levels::auto(&frames, lo..hi);
@@ -113,7 +132,7 @@ fn morse_waterfall() {
         [250, 220, 70],
         scale,
     );
-    save(&pic, "cw-waterfall.png");
+    save(&pic, name);
 }
 
 /// Mean character error rate over the seeds, capped at 1 per message: past
@@ -163,5 +182,6 @@ fn morse_error_rate() {
 
 fn main() {
     morse_waterfall();
+    morse_fading_waterfall();
     morse_error_rate();
 }

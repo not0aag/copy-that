@@ -80,6 +80,11 @@ within a fraction of a second, so with fades about every two seconds at
 10 dB, 6% of characters come out wrong, where a threshold set by the
 strongest marks lost 46%.
 
+![Waterfall of the same call fading in and out at 10 dB, dimming around 5, 11 and 15 seconds, decoded without an error](docs/images/cw-fading.png)
+
+That is the first seed tried, not a picked one; across ten seeds of a
+longer message at this SNR, about one character in sixteen is wrong.
+
 Prosigns, two letters sent as one symbol with no gap between them, are
 written in angle brackets both ways:
 
