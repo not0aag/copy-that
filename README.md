@@ -100,7 +100,8 @@ TNX 73 <SK>
 $ copythat waterfall recording.wav waterfall.png --from 300 --to 1200
 ```
 
-Any 16-bit WAV works. Time runs down the page, frequency across, and the
+Any WAV works: 8, 16, 24 or 32-bit integer or 32 or 64-bit float, mono or
+stereo. Time runs down the page, frequency across, and the
 levels are picked from the recording so quiet and loud files both come out
 readable.
 

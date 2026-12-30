@@ -1,8 +1,10 @@
-//! RIFF/WAVE files holding 16-bit integer PCM.
+//! RIFF/WAVE files.
 //!
-//! This is the format every receiver and SDR program can record, and it is the
-//! only one the decoders need. Other sample formats are refused with an error
-//! that names them, rather than guessed at.
+//! Reading takes integer PCM at 8, 16, 24 or 32 bits and IEEE float at 32 or
+//! 64 bits: between them, what receivers, SDR programs and audio editors
+//! record (Audacity and SDR# default to 32-bit float). Other sample formats
+//! are refused with an error that names them, rather than guessed at.
+//! Writing is always 16-bit PCM.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -52,7 +54,7 @@ pub enum WavError {
     MissingFormat,
     /// No `data` chunk.
     MissingData,
-    /// The format chunk describes something other than 16-bit PCM.
+    /// The format chunk describes a sample format this reader does not take.
     Unsupported {
         /// WAVE format tag (1 is PCM, 3 is IEEE float).
         format_tag: u16,
@@ -73,7 +75,7 @@ impl fmt::Display for WavError {
             WavError::Unsupported { format_tag, bits } => {
                 write!(
                     f,
-                    "WAV format tag {format_tag} with {bits}-bit samples; only 16-bit PCM is read"
+                    "WAV format tag {format_tag} with {bits}-bit samples; only 8/16/24/32-bit PCM and 32/64-bit float are read"
                 )
             }
             WavError::BadFormat => f.write_str("WAV fmt chunk has zero channels or zero sample rate"),
@@ -97,7 +99,50 @@ impl From<io::Error> for WavError {
 }
 
 const PCM: u16 = 1;
+const FLOAT: u16 = 3;
 const EXTENSIBLE: u16 = 0xFFFE;
+
+/// How one sample is stored.
+#[derive(Debug, Clone, Copy)]
+enum Encoding {
+    /// Integer PCM of this many bytes. One-byte samples are unsigned with
+    /// 128 as zero; wider ones are signed.
+    Int(usize),
+    /// IEEE float of this many bytes, 4 or 8.
+    Float(usize),
+}
+
+impl Encoding {
+    fn from_tag(tag: u16, bits: u16) -> Option<Self> {
+        match (tag, bits) {
+            (PCM, 8 | 16 | 24 | 32) => Some(Encoding::Int(bits as usize / 8)),
+            (FLOAT, 32 | 64) => Some(Encoding::Float(bits as usize / 8)),
+            _ => None,
+        }
+    }
+
+    fn bytes(self) -> usize {
+        match self {
+            Encoding::Int(n) | Encoding::Float(n) => n,
+        }
+    }
+
+    /// One sample, scaled so integer full scale is [-1, 1).
+    fn sample(self, b: &[u8]) -> f32 {
+        match self {
+            Encoding::Int(1) => (b[0] as f32 - 128.0) / 128.0,
+            Encoding::Int(n) => {
+                // Put the bytes at the top of an i32 so the sign comes along,
+                // then scale by the full 32-bit range.
+                let mut word = [0u8; 4];
+                word[4 - n..].copy_from_slice(b);
+                i32::from_le_bytes(word) as f32 / 2_147_483_648.0
+            }
+            Encoding::Float(4) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            Encoding::Float(_) => f64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) as f32,
+        }
+    }
+}
 
 /// Reads a whole WAV file.
 ///
@@ -142,25 +187,24 @@ pub fn read(mut r: impl Read) -> Result<Wav, WavError> {
                 if tag == EXTENSIBLE && body.len() >= 26 {
                     tag = le16(24);
                 }
-                if tag != PCM || bits != 16 {
+                let Some(encoding) = Encoding::from_tag(tag, bits) else {
                     return Err(WavError::Unsupported { format_tag: tag, bits });
-                }
+                };
                 if channels == 0 || sample_rate == 0 {
                     return Err(WavError::BadFormat);
                 }
-                format = Some(Format { sample_rate, channels });
+                format = Some((Format { sample_rate, channels }, encoding));
                 if size % 2 == 1 {
                     r.read_exact(&mut [0u8; 1])?;
                 }
             }
             b"data" => {
-                let format = format.ok_or(WavError::MissingFormat)?;
+                let (format, encoding) = format.ok_or(WavError::MissingFormat)?;
                 let mut bytes = Vec::new();
                 r.take(size).read_to_end(&mut bytes)?;
-                let usable = bytes.len() / 2 * 2;
-                let samples = bytes[..usable]
-                    .chunks_exact(2)
-                    .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+                let samples = bytes
+                    .chunks_exact(encoding.bytes())
+                    .map(|b| encoding.sample(b))
                     .collect();
                 return Ok(Wav { format, samples });
             }
@@ -289,13 +333,12 @@ mod tests {
     }
 
     #[test]
-    fn float_wav_is_refused_by_name() {
-        let file = riff(&[chunk(b"fmt ", &fmt_body(3, 1, 8000, 32)), chunk(b"data", &[0; 4])]);
+    fn mu_law_wav_is_refused_by_name() {
+        // G.711 mu-law, tag 7: telephone recordings. Not read, and the error
+        // says what the file is.
+        let file = riff(&[chunk(b"fmt ", &fmt_body(7, 1, 8000, 8)), chunk(b"data", &[0; 4])]);
         match read(&file[..]) {
-            Err(WavError::Unsupported {
-                format_tag: 3,
-                bits: 32,
-            }) => {}
+            Err(WavError::Unsupported { format_tag: 7, bits: 8 }) => {}
             other => panic!("expected Unsupported, got {other:?}"),
         }
     }
@@ -339,5 +382,62 @@ mod tests {
         write_mono(&mut file, 8000, &[1.5, -1.5]).unwrap();
         let back = read(&file[..]).unwrap();
         assert_eq!(back.samples, vec![32767.0 / 32768.0, -1.0]);
+    }
+
+    #[test]
+    fn every_integer_width_reads_to_the_same_values() {
+        let values = [0.0f64, 0.5, -0.5, -1.0, 0.25];
+        let encode = |bits: u16| -> Vec<u8> {
+            let mut out = Vec::new();
+            for &v in &values {
+                match bits {
+                    8 => out.push((128.0 + v * 128.0) as u8),
+                    _ => {
+                        let n = bits as usize / 8;
+                        let x = (v * (1i64 << (bits - 1)) as f64) as i64;
+                        out.extend_from_slice(&x.to_le_bytes()[..n]);
+                    }
+                }
+            }
+            out
+        };
+        for bits in [8, 16, 24, 32] {
+            let file = riff(&[
+                chunk(b"fmt ", &fmt_body(1, 1, 8000, bits)),
+                chunk(b"data", &encode(bits)),
+            ]);
+            let wav = read(&file[..]).unwrap_or_else(|e| panic!("{bits}-bit: {e}"));
+            let got: Vec<f64> = wav.samples.iter().map(|&x| x as f64).collect();
+            assert_eq!(got, values, "{bits}-bit");
+        }
+    }
+
+    #[test]
+    fn float_wav_is_read_at_both_widths() {
+        let values = [0.0f32, 0.75, -0.125, 1.5];
+        let f32_bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let f64_bytes: Vec<u8> = values.iter().flat_map(|&v| (v as f64).to_le_bytes()).collect();
+        for (bits, data) in [(32, f32_bytes), (64, f64_bytes)] {
+            let file = riff(&[chunk(b"fmt ", &fmt_body(3, 1, 48000, bits)), chunk(b"data", &data)]);
+            assert_eq!(read(&file[..]).expect("float WAV").samples, values, "{bits}-bit float");
+        }
+    }
+
+    #[test]
+    fn extensible_float_is_read() {
+        // WAVE_FORMAT_EXTENSIBLE with the float sub-format, as Audacity and
+        // most DAWs write multichannel float files.
+        let mut body = fmt_body(0xFFFE, 2, 44100, 32);
+        body.extend_from_slice(&22u16.to_le_bytes());
+        body.extend_from_slice(&32u16.to_le_bytes());
+        body.extend_from_slice(&3u32.to_le_bytes());
+        body.extend_from_slice(&3u16.to_le_bytes());
+        body.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+        let data: Vec<u8> = [0.5f32, -0.5, 0.25, 0.75]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let wav = read(&riff(&[chunk(b"fmt ", &body), chunk(b"data", &data)])[..]).expect("extensible");
+        assert_eq!(wav.to_mono(), vec![0.0, 0.5]);
     }
 }
