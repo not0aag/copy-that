@@ -460,6 +460,24 @@ in a 12-second recording and buried in 300 characters of noise in a
 60-second one. Gating each stretch of a recording on its own is the next
 step.
 
+### Long recordings
+
+`examples/morse_long_recording.rs` puts "CQ CQ DE VE3XYZ K", about ten
+seconds of keying, in the middle of recordings of different lengths,
+with noise throughout, and counts every character decoded out of the
+noise on either side as an error (10 seeds, capped at 100% per
+recording):
+
+| SNR | 12 s | 30 s | 60 s | 120 s |
+| --- | --- | --- | --- | --- |
+| 10 dB | 0.0% | 0.0% | 0.0% | 0.0% |
+| 0 dB | 0.0% | 100.0% | 100.0% | 100.0% |
+| -6 dB | 0.0% | 100.0% | 100.0% | 100.0% |
+
+Every test before this one framed its message in half a second of noise,
+so the decoder had never been asked to sit through a long stretch with
+nothing in it. At 0 dB it fills that stretch with letters.
+
 ## PNG output
 
 Pictures are written by the crate itself. Scanlines go unfiltered into a
