@@ -789,12 +789,12 @@ pub const DEFAULT_BANDWIDTH_HZ: f64 = 40.0;
 /// parabola through its neighbours (in dB). Returns `None` for a recording
 /// shorter than one frame.
 pub fn find_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -> Option<f64> {
-    strongest_tone(samples, sample_rate, low_hz, high_hz).map(|(hz, _)| hz)
+    strongest_tone(samples, sample_rate, low_hz, high_hz).map(|(hz, _, _)| hz)
 }
 
-/// [`find_tone`]'s peak and how far it stands above the median level of the
-/// band searched, as a power ratio.
-fn strongest_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -> Option<(f64, f64)> {
+/// [`find_tone`]'s peak, how far it stands above the median level of the
+/// band searched (as a power ratio) and how many spectra were averaged.
+fn strongest_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) -> Option<(f64, f64, usize)> {
     use crate::dsp::spectrogram::Spectrogram;
     use crate::dsp::window::Window;
     // About 4 Hz bins at 8 kHz, refined below by interpolation: narrow
@@ -830,7 +830,7 @@ fn strongest_tone(samples: &[f32], sample_rate: f64, low_hz: f64, high_hz: f64) 
     let mut band: Vec<f64> = mean[lo..=hi].to_vec();
     band.sort_by(f64::total_cmp);
     let median = band[band.len() / 2].max(1e-30);
-    Some(((peak as f64 + offset) * bin_hz, mean[peak] / median))
+    Some(((peak as f64 + offset) * bin_hz, mean[peak] / median, frames.len()))
 }
 
 /// The tone at points through the recording, as (seconds, hertz), for a
@@ -857,7 +857,7 @@ pub fn track_tone(samples: &[f32], sample_rate: f64, tone_hz: f64, span_hz: f64)
     let span = |start: usize| (start, (start + window).min(samples.len()));
     let step = |tone: &mut f64, start: usize, reach: f64| {
         let (a, b) = span(start);
-        if let Some((hz, ratio)) = strongest_tone(&samples[a..b], sample_rate, *tone - reach, *tone + reach) {
+        if let Some((hz, ratio, _)) = strongest_tone(&samples[a..b], sample_rate, *tone - reach, *tone + reach) {
             if ratio >= 4.0 {
                 *tone = hz;
             }
@@ -934,9 +934,32 @@ pub fn detect_matched(samples: &[f32], sample_rate: f64, tone_hz: f64) -> Vec<Ru
 /// this far either side of the last.
 pub const DRIFT_SPAN_HZ: f64 = 30.0;
 
+/// Whether a steady tone stands out of the noise within 250 Hz of `tone_hz`:
+/// the squelch that keeps [`decode`] from spelling out noise.
+///
+/// Averaged over enough spectra, the noise in each bin settles close to its
+/// mean, so how far the strongest bin may stand above the band's median by
+/// chance shrinks with the number of spectra `n` averaged. The limit is
+/// 1 + 9/sqrt(n) as a power ratio: 1.6 for 30 seconds of noise, 3.3 for two,
+/// above the worst of a thousand noise-only seeds at each length. A keyed
+/// signal the decoder can copy stands far higher: 50 characters at -12 dB
+/// reach about 14.
+pub fn signal_present(samples: &[f32], sample_rate: f64, tone_hz: f64) -> bool {
+    let low = (tone_hz - 250.0).max(50.0);
+    let high = (tone_hz + 250.0).min(sample_rate / 2.0 - 50.0);
+    match strongest_tone(samples, sample_rate, low, high) {
+        Some((_, ratio, n)) => ratio > 1.0 + 9.0 / (n as f64).sqrt(),
+        None => false,
+    }
+}
+
 /// Decodes Morse audio keyed on `tone_hz`: [`detect_matched`], then
-/// [`decode_runs`].
+/// [`decode_runs`]. Returns an empty string when [`signal_present`] finds
+/// no tone to decode.
 pub fn decode(samples: &[f32], sample_rate: f64, tone_hz: f64) -> String {
+    if !signal_present(samples, sample_rate, tone_hz) {
+        return String::new();
+    }
     decode_runs(&detect_matched(samples, sample_rate, tone_hz))
 }
 
@@ -1424,5 +1447,27 @@ mod tests {
         // fade in this recording still hides 1.6 s; the old threshold lost
         // 11.6 s.
         assert!(longest < 3.0, "a {longest:.1} s stretch went missing");
+    }
+
+    #[test]
+    fn noise_alone_decodes_to_nothing() {
+        use crate::dsp::noise::WhiteNoise;
+        let fs = 8000.0;
+        for seed in 0..20 {
+            let mut noise = WhiteNoise::new(seed, 0.1);
+            let audio: Vec<f32> = (0..(10.0 * fs) as usize).map(|_| noise.next_sample() as f32).collect();
+            assert_eq!(decode(&audio, fs, 700.0), "", "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn the_squelch_opens_for_a_signal_at_the_edge_of_copy() {
+        let fs = 8000.0;
+        let k = Keying::default();
+        let clean = synthesize("CQ DE VE3XYZ K", fs, &k);
+        for seed in 0..20 {
+            let audio = crate::channel::on_air(&clean, 0.5, fs, -13.0, seed);
+            assert!(signal_present(&audio, fs, k.tone_hz), "seed {seed}");
+        }
     }
 }

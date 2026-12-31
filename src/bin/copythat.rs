@@ -71,6 +71,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     .ok_or_else(|| format!("{input}: too short to find a tone; give --tone"))?
             };
             let text = cw::decode(&samples, rate, tone);
+            if text.is_empty() && !cw::signal_present(&samples, rate, tone) {
+                eprintln!("copythat: no signal stands out of the noise near {tone:.0} Hz");
+            }
             println!("{text}");
             Ok(())
         }

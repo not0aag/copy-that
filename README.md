@@ -85,6 +85,11 @@ strongest marks lost 46%.
 That is the first seed tried, not a picked one; across ten seeds of a
 longer message at this SNR, about one character in sixteen is wrong.
 
+A recording with no signal in it decodes to nothing rather than a page of
+random letters: before decoding, a squelch checks that a tone stands out
+of the noise near the frequency it was told or found, and `copythat
+decode` says so on stderr when none does.
+
 Prosigns, two letters sent as one symbol with no gap between them, are
 written in angle brackets both ways:
 

@@ -439,6 +439,27 @@ of its two directions stretched the last dah of a clean message by 4 ms.
 2 Hz fading, where the signal can drop out inside one character, is what
 is left.
 
+### Squelch
+
+Given noise alone, the decoder used to spell it out: 20 seconds of white
+noise came back as several hundred random letters. `signal_present` now
+runs first. It averages spectra within 250 Hz of the tone, as `find_tone`
+does, and asks whether the strongest bin stands above the band's median
+by more than chance allows. Averaged over n spectra, each bin's noise
+level has a spread of about 1/sqrt(n) of its mean, so the limit is
+1 + 9/sqrt(n) as a power ratio: 1.6 for 30 seconds, 3.3 for two, 4.4 for
+one. Out of 1000 noise-only seeds at each of 1, 2, 5 and 30 seconds,
+none opened it. A keyed signal the decoder copies stands far above: 50
+characters at -12 dB reach about 14, "CQ" alone about 9.
+
+It judges the whole recording. A short message in a long recording still
+opens it easily (9.5 seconds of keying at -10 dB in a minute of noise
+stands at 4.5 against a limit of 1.4), but then the decoder spells out
+the noise on either side as well: at 0 dB that message comes back clean
+in a 12-second recording and buried in 300 characters of noise in a
+60-second one. Gating each stretch of a recording on its own is the next
+step.
+
 ## PNG output
 
 Pictures are written by the crate itself. Scanlines go unfiltered into a
